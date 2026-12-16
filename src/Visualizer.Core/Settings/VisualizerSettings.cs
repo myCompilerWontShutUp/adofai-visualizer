@@ -33,6 +33,19 @@ public sealed record VisualizerSettings
     public string Theme { get; init; } = Text(nameof(Theme));
     /// <summary>Folder scanned read-only by Map Sync on request. Never searched automatically.</summary>
     public string MapRootDirectory { get; init; } = Text(nameof(MapRootDirectory));
+    /// <summary>
+    /// The game's own level folder, copied read-only into the app's local folder by Map Sync as the Steam folder is (user
+    /// request: link auto never found a map put in by hand). Empty is the game's folder in this user's Documents. Never
+    /// searched automatically.
+    /// </summary>
+    public string LocalMapDirectory { get; init; } = Text(nameof(LocalMapDirectory));
+    /// <summary>The folder <see cref="LocalMapDirectory"/> stands for, with the default filled in; empty when there is none.</summary>
+    [JsonIgnore]
+    public string LocalMapRoot => LocalMapDirectory.Trim() is { Length: > 0 } own ? own : DefaultLocalMapRoot;
+    /// <summary>Where the game keeps the levels put in by hand: Documents\A Dance of Fire and Ice\Worlds.</summary>
+    public static string DefaultLocalMapRoot =>
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) is { Length: > 0 } documents
+            ? Path.Combine(documents, "A Dance of Fire and Ice", "Worlds") : "";
     /// <summary>App-owned store for settings and the map cache. Empty keeps the default location.</summary>
     public string DataRootDirectory { get; init; } = Text(nameof(DataRootDirectory));
     /// <summary>Song list order: a SongSortKey name such as "Difficulty" or "Manual".</summary>
@@ -616,11 +629,15 @@ public sealed record VisualizerSettings
             Add(L("Error.SongGroup", string.Join(", ", Enum.GetNames<SongGroupField>())), nameof(SongGroup));
         if (!Enum.TryParse<SongSortField>(SongSortKey, ignoreCase: true, out _))
             Add(L("Error.SongSort", string.Join(", ", Enum.GetNames<SongSortField>())), nameof(SongSortKey));
+        // Empty is the game's own folder; a given path must be absolute, as the map folder's is.
+        var localRoot = LocalMapDirectory.Trim();
+        if (localRoot.Length > 0 && !Path.IsPathFullyQualified(localRoot)) Add(L("Error.LocalFolder"), nameof(LocalMapDirectory));
         // Empty keeps the default store; a given path must be absolute so it never depends on the working directory.
         var dataRoot = DataRootDirectory.Trim();
         if (dataRoot.Length > 0 && !Path.IsPathFullyQualified(dataRoot)) Add(L("Error.DataFolder"), nameof(DataRootDirectory));
-        // The store must stay clear of the map folder, which the app only ever reads.
-        else if (dataRoot.Length > 0 && Path.IsPathFullyQualified(MapRootDirectory) && Overlaps(dataRoot, MapRootDirectory))
+        // The store must stay clear of both map folders, which the app only ever reads.
+        else if (dataRoot.Length > 0 && new[] { MapRootDirectory, LocalMapRoot }
+                     .Any(maps => Path.IsPathFullyQualified(maps) && Overlaps(dataRoot, maps)))
             Add(L("Error.DataFolderMaps"), nameof(DataRootDirectory));
         var validMaximum = IsMode(MaximumTileCount);
         if (!validMaximum) Add(L("Error.MaximumTiles"), nameof(MaximumTileCount));

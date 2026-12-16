@@ -819,7 +819,120 @@ internal static class SimultaneousNotePlanner
         }
         if (settings.UseEnhancedChordRules) LockChords(result, settings);
         SplitTrills(result, settings);
+        SeparatePairs(result, settings);
         return result.AsReadOnly();
+    }
+
+    /// <summary>
+    /// Two pairs in a row never take the same two lanes (user rule: a trill and a chord, two chords or two trills read
+    /// 1-2 1-2 while another pair was free). A pair is a two-note chord or a two-note trill standing on its own; longer rolls
+    /// repeat their lanes on purpose (4-3-2 4-3-2) and wider chords fill the lanes anyway. The passes before this one each
+    /// keep a pair off the event before it as they see it, but a later pass moves what an earlier one placed around (the
+    /// trill pass takes a trill off the center pair the chord pass left it on, between 5+6 and 4+3, so it lands on one of
+    /// them), so this looks at the result as it is drawn. The later pair moves to another pair its kind may take, nearest
+    /// first and off the earlier pair's lanes where it can, and what follows is looked at again in turn, so a run of
+    /// alternating chords after it alternates from there (user decision: 5+6 4-3 5+6 4+3, not the trill on the center pair
+    /// the setting refuses). A single right after it that the new pair would take moves beside it, as after a trill. Nothing
+    /// moves onto a lane a long note holds, and a pair with nowhere to go stays as it is.
+    /// </summary>
+    private static void SeparatePairs(List<VisualizerNote> result, VisualizerSettings settings)
+    {
+        var visible = settings.GetVisibleTiles().ToList();
+        if (visible.Count < 3) return;
+        var noteTimes = result.Select(note => note.HitTimeMs).ToArray();
+        var holds = result.Where(note => note.HoldEndMs is not null)
+            .Select(note => (note.Tile, Start: note.HitTimeMs, Until: HeldUntil(noteTimes, note.HoldEndMs!.Value))).ToArray();
+        bool Free(int tile, double time) => !holds.Any(hold => hold.Tile == tile && hold.Start < time && time <= hold.Until);
+        var singleTiles = settings.GetSingleTiles();
+        bool Tap(int i) => i >= 0 && i < result.Count && !result[i].StartsChord && (i == 0 || !result[i - 1].StartsChord)
+            && result[i].HoldEndMs is null;
+        bool Close(int i) => Tap(i) && Tap(i + 1) && result[i + 1].HitTimeMs - result[i].HitTimeMs is var gap
+            && gap > 0 && gap <= settings.TrillWindowMs;
+        // The pairs each kind may take, by the lane they start on: a chord's own (never the center on four and six lanes,
+        // the table's on eight) and a trill's as the trill pass has them (the center as the trill setting says).
+        var half = visible.Count / 2;
+        bool Center(int low) => low == half - 1 && visible.Count >= 4 && visible.Count % 2 == 0;
+        var chordLows = Enumerable.Range(0, visible.Count - 1).Where(low => ChordFits(visible.Count, low, 2)).ToArray();
+        var trillLows = Enumerable.Range(0, visible.Count - 1)
+            .Where(low => visible.Count != 8 || EightLaneStarts(2).Contains(low) || Center(low))
+            .Where(low => !(Center(low) && settings.TrillCenterNever)).ToArray();
+
+        // The events in order: a chord, a trill of two standing alone, or a single note (a roll's notes one by one).
+        var events = new List<(int First, int Last, int Kind)>();
+        for (var i = 0; i < result.Count;)
+        {
+            if (result[i].StartsChord)
+            {
+                var last = ChordSpan(result, i).Last;
+                var plain = Enumerable.Range(i, last - i + 1).All(n => result[n].HoldEndMs is null);
+                events.Add((i, last, last == i + 1 && plain ? 1 : 0));
+                i = last + 1;
+                continue;
+            }
+            if (settings.TrillWindowMs > 0 && Close(i) && !Close(i - 1) && !Close(i + 1))
+            {
+                events.Add((i, i + 1, 2));
+                i += 2;
+                continue;
+            }
+            events.Add((i, i, 0));
+            i++;
+        }
+        int[] LanesOf(int e) => Enumerable.Range(events[e].First, events[e].Last - events[e].First + 1)
+            .Select(n => visible.IndexOf(result[n].Tile)).ToArray();
+        bool Pair(int e) => events[e].Kind != 0 && LanesOf(e).All(lane => lane >= 0);
+
+        for (var e = 1; e < events.Count; e++)
+        {
+            if (!Pair(e) || !Pair(e - 1)) continue;
+            var before = LanesOf(e - 1);
+            var lanes = LanesOf(e);
+            if (!before.Order().SequenceEqual(lanes.Order())) continue;
+            var (first, second) = (events[e].First, events[e].First + 1);
+            // The pair keeps its way: a chord its order, a trill the direction it rolls.
+            var rising = lanes[1] > lanes[0];
+            var next = e + 1 < events.Count ? e + 1 : -1;
+            int[] nextLanes = next >= 0 && LanesOf(next).All(lane => lane >= 0) ? LanesOf(next) : [];
+            int[] afterNext = next >= 0 && next + 1 < events.Count ? LanesOf(next + 1) : [];
+            (int Cost, int Low, int? Single)? best = null;
+            foreach (var low in events[e].Kind == 1 ? chordLows : trillLows)
+            {
+                int[] pair = rising ? [low, low + 1] : [low + 1, low];
+                if (pair.Order().SequenceEqual(before.Order())) continue;
+                if (!Free(visible[pair[0]], result[first].HitTimeMs) || !Free(visible[pair[1]], result[second].HitTimeMs)) continue;
+                var cost = 2 * pair.Count(before.Contains);
+                int? single = null;
+                if (next >= 0 && events[next].Kind == 0 && nextLanes.Length == 1 && Tap(events[next].First))
+                {
+                    // A single after it the new pair would take moves beside it: off the pair and the event after it.
+                    if (pair.Contains(nextLanes[0]))
+                    {
+                        var at = events[next].First;
+                        var side = Enumerable.Range(0, visible.Count).OrderBy(lane => Math.Abs(lane - nextLanes[0]))
+                            .Where(lane => !pair.Contains(lane) && !afterNext.Contains(lane) && Free(visible[lane], result[at].HitTimeMs)
+                                && (singleTiles is null || singleTiles.Contains(visible[lane])))
+                            .Select(lane => (int?)lane).FirstOrDefault();
+                        if (side is null) continue;
+                        single = side;
+                        cost += 4;
+                    }
+                }
+                else if (nextLanes.Length > 0)
+                {
+                    // A pair after it on these lanes is moved in its turn; anything else keeps its lanes and only counts.
+                    cost += events[next].Kind != 0 && Pair(next) ? (pair.Order().SequenceEqual(nextLanes.Order()) ? 1 : 0)
+                        : pair.Count(nextLanes.Contains);
+                }
+                var lowNow = Math.Min(lanes[0], lanes[1]);
+                cost = cost * 100 + Math.Abs(low - lowNow);
+                if (best is null || cost < best.Value.Cost) best = (cost, low, single);
+            }
+            if (best is not { } chosen) continue;
+            int[] placed = rising ? [chosen.Low, chosen.Low + 1] : [chosen.Low + 1, chosen.Low];
+            result[first] = result[first] with { Tile = visible[placed[0]] };
+            result[second] = result[second] with { Tile = visible[placed[1]] };
+            if (chosen.Single is int moved) result[events[next].First] = result[events[next].First] with { Tile = visible[moved] };
+        }
     }
 
     /// <summary>

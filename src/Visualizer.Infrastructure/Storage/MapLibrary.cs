@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Visualizer.Application.Cache;
 using Visualizer.Application.Library;
-using Visualizer.Application.Maps;
+using Visualizer.Application.Maps;
 using static Visualizer.Core.Localization.ConsoleText;
 
 namespace Visualizer.Infrastructure.Storage;
@@ -12,8 +12,9 @@ public sealed record MapCopyProgress(int Copied, int Total, string Name);
 
 /// <summary>
 /// The maps the app owns, under <c>&lt;store&gt;/maps</c>: <c>base</c> (the game's own levels), <c>custom</c> (copies of
-/// the Steam folder) and <c>edited</c> (edited copies, one folder per slot). Only <c>.adofai</c> text is copied, because
-/// nothing else is read; the Steam folder is never written to, and nothing outside <c>maps</c> is ever deleted.
+/// the Steam folder), <c>local</c> (copies of the game's local level folder) and <c>edited</c> (edited copies, one folder
+/// per slot). Only <c>.adofai</c> text is copied, because nothing else is read; the folders copied from are never written
+/// to, and nothing outside <c>maps</c> is ever deleted.
 /// </summary>
 public sealed class MapLibrary(AppStorage storage)
 {
@@ -22,9 +23,14 @@ public sealed class MapLibrary(AppStorage storage)
     public string Root => Path.Combine(_storage.Root, "maps");
     public string BaseRoot => Path.Combine(Root, "base");
     public string CustomRoot => Path.Combine(Root, "custom");
+    /// <summary>
+    /// Copies of the levels the game plays from its own folder (Documents\A Dance of Fire and Ice\Worlds by default): maps
+    /// put in by hand never come through Steam, so link auto could not find them (user report).
+    /// </summary>
+    public string LocalRoot => Path.Combine(Root, "local");
     public string EditedRoot => Path.Combine(Root, "edited");
-    /// <summary>The three roots in list order: base, custom, edited.</summary>
-    public IReadOnlyList<string> Roots => [BaseRoot, CustomRoot, EditedRoot];
+    /// <summary>The four roots in list order: base, custom, local, edited.</summary>
+    public IReadOnlyList<string> Roots => [BaseRoot, CustomRoot, LocalRoot, EditedRoot];
     /// <summary>Where the edited song removed last waits for restore. Never scanned, so it is out of the song list.</summary>
     public string RemovedRoot => Path.Combine(Root, "removed");
     private string HeldSlot => Path.Combine(RemovedRoot, "slot");
@@ -33,12 +39,13 @@ public sealed class MapLibrary(AppStorage storage)
     /// <summary>What the removed song was: its name in the list, its song folder and its slot.</summary>
     private sealed record Held(string Name, string Song, int Slot);
 
-    /// <summary>Which of the three folders this song is in, or <see cref="MapKind.External"/> when it is in none.</summary>
+    /// <summary>Which of the four folders this song is in, or <see cref="MapKind.External"/> when it is in none.</summary>
     public MapKind KindOf(MapCacheEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
         if (Within(entry.RootDirectory, BaseRoot)) return MapKind.Base;
         if (Within(entry.RootDirectory, CustomRoot)) return MapKind.Custom;
+        if (Within(entry.RootDirectory, LocalRoot)) return MapKind.Local;
         if (Within(entry.RootDirectory, EditedRoot)) return MapKind.Edited;
         return MapKind.External;
     }
@@ -64,10 +71,30 @@ public sealed class MapLibrary(AppStorage storage)
     /// Copies levels the custom folder does not have yet, or whose text changed. Songs no longer in the Steam folder are
     /// left alone; <see cref="RebuildCustomAsync"/> is what removes those.
     /// </summary>
-    public async Task<int> SyncCustomAsync(IReadOnlyMapDirectory source, IProgress<MapCopyProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+    public Task<int> SyncCustomAsync(IReadOnlyMapDirectory source, IProgress<MapCopyProgress>? progress = null,
+        CancellationToken cancellationToken = default) => SyncIntoAsync(source, CustomRoot, progress, cancellationToken);
+
+    /// <summary>The same for the local folder: copies the game's local levels that are new or changed.</summary>
+    public Task<int> SyncLocalAsync(IReadOnlyMapDirectory source, IProgress<MapCopyProgress>? progress = null,
+        CancellationToken cancellationToken = default) => SyncIntoAsync(source, LocalRoot, progress, cancellationToken);
+
+    /// <summary>
+    /// Rebuilds the custom folder so it matches the Steam folder exactly, which is how a song that was unsubscribed leaves
+    /// the list. The new set is built beside the old one and swapped in at the end, so a failure or a cancel keeps what was
+    /// already there.
+    /// </summary>
+    public Task<int> RebuildCustomAsync(IReadOnlyMapDirectory source, IProgress<MapCopyProgress>? progress = null,
+        CancellationToken cancellationToken = default) => RebuildIntoAsync(source, CustomRoot, progress, cancellationToken);
+
+    /// <summary>The same for the local folder, so a level taken out of the game's folder leaves the list.</summary>
+    public Task<int> RebuildLocalAsync(IReadOnlyMapDirectory source, IProgress<MapCopyProgress>? progress = null,
+        CancellationToken cancellationToken = default) => RebuildIntoAsync(source, LocalRoot, progress, cancellationToken);
+
+    private async Task<int> SyncIntoAsync(IReadOnlyMapDirectory source, string root, IProgress<MapCopyProgress>? progress,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
+        CheckSource(source);
         var levels = await LevelsOf(source, cancellationToken).ConfigureAwait(false);
         var copied = 0;
         for (var i = 0; i < levels.Count; i++)
@@ -75,7 +102,7 @@ public sealed class MapLibrary(AppStorage storage)
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new MapCopyProgress(i, levels.Count, levels[i]));
             var text = (await source.ReadAsync(levels[i], cancellationToken).ConfigureAwait(false)).Text;
-            var target = Path.Combine(CustomRoot, levels[i]);
+            var target = Path.Combine(root, levels[i]);
             if (File.Exists(target) && string.Equals(File.ReadAllText(target), text, StringComparison.Ordinal)) continue;
             Write(target, text);
             copied++;
@@ -84,18 +111,14 @@ public sealed class MapLibrary(AppStorage storage)
         return copied;
     }
 
-    /// <summary>
-    /// Rebuilds the custom folder so it matches the Steam folder exactly, which is how a song that was unsubscribed leaves
-    /// the list. The new set is built beside the old one and swapped in at the end, so a failure or a cancel keeps what was
-    /// already there.
-    /// </summary>
-    public async Task<int> RebuildCustomAsync(IReadOnlyMapDirectory source, IProgress<MapCopyProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+    private async Task<int> RebuildIntoAsync(IReadOnlyMapDirectory source, string root, IProgress<MapCopyProgress>? progress,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
+        CheckSource(source);
         var levels = await LevelsOf(source, cancellationToken).ConfigureAwait(false);
-        var building = CustomRoot + ".new";
-        var previous = CustomRoot + ".old";
+        var building = root + ".new";
+        var previous = root + ".old";
         foreach (var leftover in new[] { building, previous })
             if (Directory.Exists(leftover)) Delete(leftover);
         try
@@ -115,9 +138,9 @@ public sealed class MapLibrary(AppStorage storage)
         }
         Directory.CreateDirectory(Root);
         if (!Directory.Exists(building)) Directory.CreateDirectory(building);
-        // Renames on one drive: there is no moment where the custom folder is half finished.
-        if (Directory.Exists(CustomRoot)) Directory.Move(CustomRoot, previous);
-        Directory.Move(building, CustomRoot);
+        // Renames on one drive: there is no moment where the folder is half finished.
+        if (Directory.Exists(root)) Directory.Move(root, previous);
+        Directory.Move(building, root);
         if (Directory.Exists(previous)) Delete(previous);
         progress?.Report(new MapCopyProgress(levels.Count, levels.Count, ""));
         return levels.Count;
@@ -190,7 +213,7 @@ public sealed class MapLibrary(AppStorage storage)
         catch (JsonException) { return null; }
     }
 
-    /// <summary>Folders a song leaves behind go too, up to (but never including) the three roots.</summary>
+    /// <summary>Folders a song leaves behind go too, up to (but never including) the four roots.</summary>
     private void PruneAbove(string path)
     {
         for (var folder = Path.GetDirectoryName(path); folder is not null && Roots.All(root => !Same(folder, root)) && Within(folder, Root); )
@@ -221,6 +244,13 @@ public sealed class MapLibrary(AppStorage storage)
     {
         CheckInside(folder);
         Directory.Delete(folder, recursive: true);
+    }
+
+    /// <summary>A folder copied from must stay clear of the store: a copy would otherwise read what it is writing.</summary>
+    private void CheckSource(IReadOnlyMapDirectory source)
+    {
+        if (Within(source.RootDirectory, _storage.Root) || Within(_storage.Root, source.RootDirectory))
+            throw new IOException(T("SourceOverlapsStore"));
     }
 
     private void CheckInside(string path)

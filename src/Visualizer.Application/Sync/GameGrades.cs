@@ -15,6 +15,9 @@ public sealed class GameGrades
 
     private IReadOnlyList<int>? _last;
 
+    /// <summary>How many HitMargin values the game has had since 2026-11-04, whose first nine are <see cref="HitGrade"/>'s own.</summary>
+    public const int CurrentCount = 16;
+
     /// <summary>
     /// The grade a count index stands for: by the names the linker sent, or by the count's length for an older linker that
     /// sends none (12 is the order before 2026-11-04, 16 the one after, which is <see cref="HitGrade"/>'s own). Null for
@@ -25,7 +28,7 @@ public sealed class GameGrades
         if (index < 0) return null;
         if (names is not null) return index < names.Count ? GradeNamed(names[index]) : null;
         if (count == OldOrder.Length) return index < OldOrder.Length ? GradeNamed(OldOrder[index]) : null;
-        if (count == 16) return index <= (int)HitGrade.TooLate ? (HitGrade)index : null;
+        if (count == CurrentCount) return index <= (int)HitGrade.TooLate ? (HitGrade)index : null;
         return null;
     }
 

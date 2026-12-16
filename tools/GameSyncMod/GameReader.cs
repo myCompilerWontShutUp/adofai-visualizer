@@ -38,6 +38,27 @@ namespace AdofaiVisualizerSync
         public int NoFail;
         /// <summary>The first player's judgment counts, one per HitMargin, or null when they cannot be read.</summary>
         public int[]? Judgments;
+        /// <summary>The grades the first player got since the last frame and the tiles they moved over, or null for none.</summary>
+        public HitBatch? Hits;
+    }
+
+    /// <summary>
+    /// The grades one frame added to the first player's list (scrMarginTracker.hitMargins, HitMargin numbers in the order the
+    /// game gave them) and the player's tile before and after them (scrPlayer.currFloor.seqID). A counted grade moves the
+    /// player one tile on (scrPlanet.SwitchChosen), so the last one is the tile the player stands on now. Never written
+    /// again once made: the writer sends it from its own thread.
+    /// </summary>
+    internal sealed class HitBatch
+    {
+        public int FromFloor;
+        public int ToFloor;
+        public int[] Margins = new int[0];
+        /// <summary>
+        /// How late the newest tile was hit, in milliseconds (negative is early), or NaN when this frame moved no tile:
+        /// scrPlanet.MoveToNextFloor sets actualLastHit to the song position of the press and lastHit to the time the tile
+        /// was due, so their difference is the game's own timing of that press.
+        /// </summary>
+        public double DeviationMs = double.NaN;
     }
 
     /// <summary>
@@ -92,6 +113,13 @@ namespace AdofaiVisualizerSync
         private const int FailingEvery = 30;
         /// <summary>How many times to look for the game's list of death states before going on without it.</summary>
         private const int DeathTries = 600;
+        /// <summary>The most grades one frame reports; more at once is a list the game rebuilt, not presses.</summary>
+        private const int MaxHitsAtOnce = 32;
+        /// <summary>
+        /// A press timing past this is not a timing: lastHit also moves on a pause tile, a rewind or a revive, which this
+        /// mod cannot tell apart from a press, so the grade goes without it.
+        /// </summary>
+        private const double MaxDeviationMs = 1000;
 
         private bool _resolved;
         private Member? _conductorInstance;
@@ -122,6 +150,18 @@ namespace AdofaiVisualizerSync
         private Member? _marginTrackers;
         private Member? _marginCounts;
         private int[]? _lastJudgments;
+        private Member? _playerOne;
+        private Member? _playerFloor;
+        private Member? _playerTracker;
+        private Member? _floorNumber;
+        private Member? _hitMargins;
+        private Member? _lastHit;
+        private Member? _actualLastHit;
+        /// <summary>The grade list last read, how much of it was already reported, and the player's tile and press time then.</summary>
+        private object? _hitList;
+        private int _hitsSeen;
+        private int _hitFloor = -1;
+        private double _hitActual = double.NaN;
         private int _lastStateValue = int.MinValue;
         private string _lastStateName = "?";
         private int _failures;
@@ -205,6 +245,18 @@ namespace AdofaiVisualizerSync
                 _mistakesManager = Member.Of(players, "mistakesManager");
                 _marginTrackers = _mistakesManager == null ? null : Member.Of(_mistakesManager.ValueType, "marginTrackers");
                 _marginCounts = Member.Of(game.GetType("scrMarginTracker"), "hitMarginsCount");
+                // Each grade with its tile, so the visualizer marks the note the game graded rather than pairing counts with
+                // its own presses: the first player (scrController.playerOne), the tile it stands on (currFloor.seqID), its
+                // grade list in the order given (scrMarginTracker.hitMargins: Reset makes a new one, RevertToLastCheckpoint
+                // cuts it back) and when the last tile was due and pressed (lastHit, actualLastHit).
+                var player = game.GetType("scrPlayer");
+                _playerOne = Member.Of(controller, "playerOne");
+                _playerFloor = Member.Of(player, "currFloor");
+                _playerTracker = Member.Of(player, "marginTracker");
+                _floorNumber = Member.Of(game.GetType("scrFloor"), "seqID");
+                _hitMargins = Member.Of(game.GetType("scrMarginTracker"), "hitMargins");
+                _lastHit = Member.Of(player, "lastHit");
+                _actualLastHit = Member.Of(player, "actualLastHit");
 
                 // The game's own tile schedule. Reading it beats watching the player move: currentFloorID only rises when
                 // the player hits a tile, so it carries their timing, while entryTime is what the game itself worked out.
@@ -245,7 +297,11 @@ namespace AdofaiVisualizerSync
                 var controller = Alive(_controllerInstance!.Get(null));
                 var scene = Alive(_gameInstance!.Get(null));
                 // No conductor or no level means a menu: nothing to report, and the app keeps its own clock.
-                if (conductor == null || controller == null || scene == null) return Recovered(sample);
+                if (conductor == null || controller == null || scene == null)
+                {
+                    _hitList = null;
+                    return Recovered(sample);
+                }
 
                 var path = _levelPath!.Get(scene) as string;
                 if (string.IsNullOrEmpty(path)) return Recovered(sample);
@@ -274,6 +330,9 @@ namespace AdofaiVisualizerSync
                 sample.NoFail = OptionalObject(_noFail, controller) is bool noFail ? (noFail ? 1 : 0)
                     : OptionalObject(_noFailOption, null) is bool option ? (option ? 1 : 0) : -1;
                 sample.Judgments = Judgments();
+                // Only refines the judgment bar, so it never costs the sample either.
+                try { sample.Hits = Hits(controller); }
+                catch (Exception) { _hitList = null; }
                 sample.Valid = true;
                 return Recovered(sample);
             }
@@ -301,6 +360,41 @@ namespace AdofaiVisualizerSync
             }
             _lastJudgments = (int[])counts.Clone();
             return _lastJudgments;
+        }
+
+        /// <summary>
+        /// The grades the first player got since the last frame, or null for none. A list the game made anew or cut back
+        /// (a restart, a checkpoint) is taken as it stands without reporting anything: those grades belong to a run that
+        /// is over, or were reported when they were given.
+        /// </summary>
+        private HitBatch? Hits(object controller)
+        {
+            var player = Alive(OptionalObject(_playerOne, controller));
+            var list = OptionalObject(_hitMargins, Alive(OptionalObject(_playerTracker, player))) as IList;
+            var floor = OptionalObject(_floorNumber, Alive(OptionalObject(_playerFloor, player))) is int number ? number : -1;
+            if (list == null || floor < 0)
+            {
+                _hitList = null;
+                return null;
+            }
+            var actual = Optional(_actualLastHit, player) ?? double.NaN;
+            var count = list.Count;
+            var from = _hitFloor;
+            var seen = _hitsSeen;
+            var moved = !(actual == _hitActual);
+            var same = ReferenceEquals(list, _hitList) && count >= seen;
+            _hitList = list;
+            _hitsSeen = count;
+            _hitFloor = floor;
+            _hitActual = actual;
+            if (!same || count == seen || count - seen > MaxHitsAtOnce) return null;
+            var margins = new int[count - seen];
+            for (var index = 0; index < margins.Length; index++) margins[index] = Convert.ToInt32(list[seen + index]);
+            var batch = new HitBatch { FromFloor = from, ToFloor = floor, Margins = margins };
+            if (moved && !double.IsNaN(actual) && !double.IsInfinity(actual) && Optional(_lastHit, player) is double due
+                && !double.IsNaN(due) && !double.IsInfinity(due) && Math.Abs((actual - due) * 1000) <= MaxDeviationMs)
+                batch.DeviationMs = (actual - due) * 1000;
+            return batch;
         }
 
         private GameSample Recovered(GameSample sample)

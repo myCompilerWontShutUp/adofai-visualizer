@@ -28,6 +28,8 @@ namespace AdofaiVisualizerSync
         private const int ConnectTimeoutMs = 200;
         /// <summary>How many log lines wait for the game thread at most; a writer that keeps failing must not fill memory.</summary>
         private const int LogCapacity = 32;
+        /// <summary>How many frames of grades wait for a line at most: a few seconds of presses, should the pipe stall.</summary>
+        private const int HitCapacity = 256;
 
         private readonly object _gate = new object();
         /// <summary>
@@ -36,6 +38,11 @@ namespace AdofaiVisualizerSync
         /// </summary>
         private readonly Queue<string> _log = new Queue<string>();
         private Thread? _thread;
+        /// <summary>
+        /// The grades not sent yet. Unlike samples, where only the newest matters, every one of them is a press the
+        /// visualizer marks, so a sample replaced or skipped before it went out never takes its grades with it.
+        /// </summary>
+        private readonly List<HitBatch> _hits = new List<HitBatch>();
         private GameSample _pending;
         private bool _hasPending;
         private string? _levelPath;
@@ -125,6 +132,10 @@ namespace AdofaiVisualizerSync
         {
             lock (_gate)
             {
+                // A menu ends the level, and grades still waiting belong to it.
+                if (!sample.Valid) _hits.Clear();
+                else if (sample.Hits != null && _hits.Count < HitCapacity) _hits.Add(sample.Hits);
+                sample.Hits = null;
                 _pending = sample;
                 _hasPending = true;
                 Monitor.Pulse(_gate);
@@ -187,8 +198,9 @@ namespace AdofaiVisualizerSync
                 pipe = Connect();
                 if (pipe == null) { Thread.Sleep(RetryDelayMs); return null; }
                 Connected = true;
-                // A fresh reader knows nothing, so who this is and the level it is playing go out again.
-                lock (_gate) { _levelSent = false; _helloSent = false; }
+                // A fresh reader knows nothing, so who this is and the level it is playing go out again. Grades given
+                // before it was there are not news to it.
+                lock (_gate) { _levelSent = false; _helloSent = false; _hits.Clear(); }
                 Log("Connected to the visualizer.");
             }
 
@@ -196,6 +208,7 @@ namespace AdofaiVisualizerSync
             double[]? levelTimes = null;
             var hello = false;
             string[]? names = null;
+            HitBatch[]? hits = null;
             lock (_gate)
             {
                 if (!_helloSent) { hello = true; _helloSent = true; names = _judgmentNames; }
@@ -204,6 +217,11 @@ namespace AdofaiVisualizerSync
                     levelPath = _levelPath;
                     levelTimes = _levelTimes;
                     _levelSent = true;
+                }
+                if (_hits.Count > 0)
+                {
+                    hits = _hits.ToArray();
+                    _hits.Clear();
                 }
             }
             try
@@ -218,7 +236,7 @@ namespace AdofaiVisualizerSync
                     var level = Encoding.UTF8.GetBytes(LevelLine(levelPath, levelTimes));
                     pipe.Write(level, 0, level.Length);
                 }
-                var bytes = Encoding.UTF8.GetBytes(Line(sample));
+                var bytes = Encoding.UTF8.GetBytes(Line(sample, hits));
                 pipe.Write(bytes, 0, bytes.Length);
                 pipe.Flush();
                 _lastSentMs = sample.SampledMs;
@@ -271,7 +289,8 @@ namespace AdofaiVisualizerSync
         private static string HelloLine(string[]? names)
         {
             var text = new StringBuilder(64);
-            text.Append("{\"v\":").Append(Protocol).Append(",\"mod\":\"").Append(Escape(Version)).Append('"');
+            // "hit": its readings carry each grade with its tile, so the visualizer marks those instead of guessing.
+            text.Append("{\"v\":").Append(Protocol).Append(",\"mod\":\"").Append(Escape(Version)).Append("\",\"hit\":1");
             if (names != null)
             {
                 text.Append(",\"hmn\":[");
@@ -304,7 +323,7 @@ namespace AdofaiVisualizerSync
             return text.Append("]}\n").ToString();
         }
 
-        private static string Line(GameSample sample)
+        private static string Line(GameSample sample, HitBatch[]? hits)
         {
             var text = new StringBuilder(160);
             text.Append("{\"v\":").Append(Protocol)
@@ -331,6 +350,28 @@ namespace AdofaiVisualizerSync
                 {
                     if (index > 0) text.Append(',');
                     text.Append(judgments[index].ToString(CultureInfo.InvariantCulture));
+                }
+                text.Append(']');
+            }
+            if (hits != null)
+            {
+                // Oldest first: f0 and f are the player's tile before and after the grades in g, d the newest press timing.
+                text.Append(",\"hits\":[");
+                for (var index = 0; index < hits.Length; index++)
+                {
+                    var hit = hits[index];
+                    if (index > 0) text.Append(',');
+                    text.Append("{\"f0\":").Append(hit.FromFloor.ToString(CultureInfo.InvariantCulture))
+                        .Append(",\"f\":").Append(hit.ToFloor.ToString(CultureInfo.InvariantCulture))
+                        .Append(",\"g\":[");
+                    for (var margin = 0; margin < hit.Margins.Length; margin++)
+                    {
+                        if (margin > 0) text.Append(',');
+                        text.Append(hit.Margins[margin].ToString(CultureInfo.InvariantCulture));
+                    }
+                    text.Append(']');
+                    if (!double.IsNaN(hit.DeviationMs)) text.Append(",\"d\":").Append(Number(hit.DeviationMs));
+                    text.Append('}');
                 }
                 text.Append(']');
             }

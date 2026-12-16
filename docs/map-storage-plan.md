@@ -7,19 +7,24 @@
 앱 저장소 (%LOCALAPPDATA%\AdofaiVisualizer 또는 지정 폴더)
   maps/base/                   게임 기본 맵 (사용자가 넣음)
   maps/custom/                 동기화로 스팀 폴더에서 복사한 .adofai
+  maps/local/                  동기화로 로컬 맵 폴더(게임 Worlds 폴더)에서 복사한 .adofai
   maps/edited/<원곡>/<슬롯>/   원본 사본 + edit.json
   maps/removed/                remove로 보관한 수정본 하나
   map-cache/library.json       파싱 결과
   settings.json, songs.json, song-ids.json, song-marks.json, pins.json, redirects.json, reports/
 ```
 
+## 로컬 맵 폴더 (사용자 결정, 1.1.9)
+
+게임에서 직접 만들거나 넣은 맵(기본 `문서\A Dance of Fire and Ice\Worlds`, 고급 설정 '로컬 맵 폴더'·콘솔 `advanced.local-folder`)은 `link auto`가 경로로 찾을 수 있게 `sync`가 `maps/local/`로 복사합니다. 스팀 폴더와 같이 **읽기만** 하고(`ReadOnlyDirectoryMapSource`: 루트 탈출·reparse point 거부), 저장소와 겹치는 폴더는 거절합니다(`MapLibrary.CheckSource`, 설정 검증도 데이터 폴더와의 겹침을 막음). 곡 리스트·콘솔에서는 커스텀과 함께 보입니다(곡 그룹의 커스텀이 local을 포함, 콘솔 곡 묶음 낱말 `local`).
+
 ## 흐름
 
 | 동작 | 하는 일 |
 | --- | --- |
-| 동기화 (`sync`) | 스팀 폴더 → custom 복사(증분, `.adofai`만) 후 세 폴더에서 **새로 들어오거나 바뀐 맵만** 파싱(같은 원문을 같은 파서 버전이 읽은 캐시 항목은 그대로, 이전 파서가 읽은 항목은 다시 파싱). 바뀐 것이 없는 폴더는 캐시 파일을 다시 쓰지 않음(사용자 제보: sync가 rebuild만큼 오래 걸림) |
+| 동기화 (`sync`) | 스팀 폴더 → custom, 로컬 맵 폴더 → local 복사(증분, `.adofai`만, 원본 폴더는 읽기만 — 로컬 맵 폴더가 없으면 건너뜀) 후 네 폴더에서 **새로 들어오거나 바뀐 맵만** 파싱(같은 원문을 같은 파서 버전이 읽은 캐시 항목은 그대로, 이전 파서가 읽은 항목은 다시 파싱). 바뀐 것이 없는 폴더는 캐시 파일을 다시 쓰지 않음(사용자 제보: sync가 rebuild만큼 오래 걸림) |
 | 곡 그룹 | 목록 필터일 뿐 재파싱하지 않음(사용자 결정) |
-| `sync rebuild` | custom을 `custom.new`에 새로 만든 뒤 이름만 바꿔 교체(`.old`를 지움). 실패·취소하면 `.new`만 지우고 기존은 그대로. 구독 해제한 곡은 여기서 사라짐(목적). 세 폴더의 **모든 맵을 다시 파싱** |
+| `sync rebuild` | custom·local을 `custom.new`·`local.new`에 새로 만든 뒤 이름만 바꿔 교체(`.old`를 지움). 실패·취소하면 `.new`만 지우고 기존은 그대로. 구독 해제한 곡은 여기서 사라짐(목적). 네 폴더의 **모든 맵을 다시 파싱** |
 | `remove <id>` | 수정본은 `maps/removed/`로 보관(`restore`), 커스텀은 사본 삭제(다시 동기화하면 돌아옴) |
 | `delete <id>` | 영구 삭제 |
 
@@ -28,7 +33,7 @@
 ## id
 
 - 내부 식별은 **맵 경로 해시**(곡 리스트 선택·수정본 연결이 유지됨).
-- 표시용 8자 id를 `song-ids.json`에 짝지어 둡니다: 첫 자리 종류(`0` 기본 · `1` 커스텀 · `2` 수정본) + 소문자·숫자 7자리(글자 최소 1개), 겹치지 않게 발급. 형식이 맞지 않는 옛 id는 다시 발급합니다.
+- 표시용 8자 id를 `song-ids.json`에 짝지어 둡니다: 첫 자리 종류(`0` 기본 · `1` 커스텀 · `2` 수정본 · `3` 로컬) + 소문자·숫자 7자리(글자 최소 1개), 겹치지 않게 발급. 형식이 맞지 않는 옛 id는 다시 발급합니다.
 
 ## 수정본 (사용자 결정)
 

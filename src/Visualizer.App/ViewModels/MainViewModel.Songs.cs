@@ -252,10 +252,11 @@ public sealed partial class MainViewModel
     /// <summary>
     /// Whether a song of this kind belongs in the list under the chosen group. A song in none of the app's three folders
     /// is named by no group, so only a group asking for one folder leaves it out: the wider groups keep showing it rather
-    /// than making a song disappear because its folder could not be read.
+    /// than making a song disappear because its folder could not be read. The local levels go with the custom songs, so they
+    /// do not make a group a wider one.
     /// </summary>
     private static bool Shown(IReadOnlyList<MapKind>? kinds, MapKind kind) =>
-        kinds is null || kinds.Contains(kind) || (kinds.Count > 1 && kind == MapKind.External);
+        kinds is null || kinds.Contains(kind) || (kinds.Count(each => each != MapKind.Local) > 1 && kind == MapKind.External);
     public string SongName => _songName ?? Text["NoSong"];
     /// <summary>The song, example or rule preview being viewed; null before one is loaded.</summary>
     public string? LoadedSongName => _songName;

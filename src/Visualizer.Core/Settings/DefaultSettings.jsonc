@@ -7,6 +7,9 @@
   "Language": "korean",
   "Theme": "universe",
   "MapRootDirectory": "C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\977950",
+  // The game's own level folder, copied read-only by Map Sync like the map folder. Empty is the game's folder in this
+  // user's Documents (Documents\A Dance of Fire and Ice\Worlds).
+  "LocalMapDirectory": "",
   // Empty keeps the default store: ".local/app-data" inside the repository, or %LOCALAPPDATA%\AdofaiVisualizer outside it.
   "DataRootDirectory": "",
   // Song list. SongSortKey is one of Difficulty, Title, Artist, Author, NoteCount, Duration, Created, Modified, Synced, Manual.

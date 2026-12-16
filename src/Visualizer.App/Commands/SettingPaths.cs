@@ -9,7 +9,7 @@ using static Visualizer.Core.Localization.ConsoleText;
 namespace Visualizer.App.Commands;
 
 /// <summary>What a setting holds; it decides how set reads a value and what property lists for it.</summary>
-public enum SettingKind { Toggle, Choice, Number, Whole, Text, Key, OptionalKey, Color, Tiles, Folder, DataFolder }
+public enum SettingKind { Toggle, Choice, Number, Whole, Text, Key, OptionalKey, Color, Tiles, Folder, AutoFolder }
 
 /// <summary>
 /// One setting as the console names it, <c>section.key</c>. <paramref name="Lane"/> picks one of
@@ -149,7 +149,9 @@ public static class SettingPaths
             new("advanced", "both-gaps", nameof(VisualizerSettings.BothIntervalTiles), Toggle),
             new("timing", "pause-align", nameof(VisualizerSettings.AlignNextNoteOnPause), Toggle),
             new("advanced", "map-folder", nameof(VisualizerSettings.MapRootDirectory), Folder),
-            new("advanced", "data-folder", nameof(VisualizerSettings.DataRootDirectory), DataFolder),
+            // auto is the game's own folder in Documents, as an empty box in the settings window.
+            new("advanced", "local-folder", nameof(VisualizerSettings.LocalMapDirectory), AutoFolder),
+            new("advanced", "data-folder", nameof(VisualizerSettings.DataRootDirectory), AutoFolder),
             new("advanced", "process", nameof(VisualizerSettings.AdofaiProcessName), Text)
         ]);
         return list.ToArray();
@@ -184,7 +186,7 @@ public static class SettingPaths
         {
             Toggle => value is true ? "true" : "false",
             OptionalKey => value is string { Length: > 0 } key ? key : "none",
-            DataFolder => value is string { Length: > 0 } folder ? folder : "auto",
+            AutoFolder => value is string { Length: > 0 } folder ? folder : "auto",
             Number => Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString("0.###", CultureInfo.InvariantCulture),
             Whole => Convert.ToInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
             Choice => Show(path, value),
@@ -199,7 +201,7 @@ public static class SettingPaths
         ArgumentNullException.ThrowIfNull(settings);
         if (path.Kind == Toggle) return ["true", "false"];
         if (path.Kind == OptionalKey) return ["none"];
-        if (path.Kind == DataFolder) return ["auto"];
+        if (path.Kind == AutoFolder) return ["auto"];
         if (path.Kind != Choice) return [];
         return path.Property switch
         {
@@ -236,7 +238,7 @@ public static class SettingPaths
         Color => T("TakesColor"),
         Tiles => T("TakesTiles"),
         Folder => T("TakesFolder"),
-        DataFolder => T("TakesDataFolder"),
+        AutoFolder => T("TakesAutoFolder"),
         Text => T("TakesText"),
         _ => T("TakesAbove")
     };
@@ -293,7 +295,7 @@ public static class SettingPaths
                 // Patterns are tile sets and are kept ascending, as the settings window keeps them; orders keep their order.
                 value = path.Key.StartsWith("pattern", StringComparison.Ordinal) ? VisualizerSettings.SortTiles(spaced) : spaced;
                 break;
-            case DataFolder:
+            case AutoFolder:
                 value = input.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "" : input;
                 break;
             default:

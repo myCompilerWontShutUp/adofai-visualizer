@@ -175,6 +175,13 @@ public partial class MainWindow : Window, ICmdHost
         }
         HookSongBox();
         PrepareSettings();
+        // The link is open while the app runs (user request): link start is only for after link stop. Once, so a second
+        // Loaded never opens again a link the user closed.
+        if (OpenLinkOnStart && !_linkOpenedOnLoad)
+        {
+            _linkOpenedOnLoad = true;
+            OpenGameSync();
+        }
         // Tests never read or write the app store (user rule), even with this window shown.
         if (!UseAppStore) return;
         try
@@ -277,6 +284,13 @@ public partial class MainWindow : Window, ICmdHost
     /// </summary>
     public static string GameSyncPipeName { get; set; } = Visualizer.Infrastructure.Sync.NamedPipeGameSyncServer.PipeName;
 
+    /// <summary>
+    /// Whether a window opens the game link when it loads. The test harness turns it off, so a window it shows never takes
+    /// a pipe unless the test asks for one.
+    /// </summary>
+    public static bool OpenLinkOnStart { get; set; } = true;
+    private bool _linkOpenedOnLoad;
+
     /// <summary>A store of the test's own for the checks that read one (scannow); the app never sets it.</summary>
     public static AppStorage? StoreForTests { get; set; }
 
@@ -320,7 +334,7 @@ public partial class MainWindow : Window, ICmdHost
         try
         {
             var previous = Storage.Root;
-            Storage.UseRoot(settings.DataRootDirectory, settings.MapRootDirectory);
+            Storage.UseRoot(settings.DataRootDirectory, settings.MapRootDirectory, settings.LocalMapRoot);
             // Auto save off keeps the applied settings for this run only; everything else still follows the folder.
             if (settings.AutoSaveSettings) Storage.WriteSettings(SettingsJson.Export(settings));
             _songs = null;
@@ -470,10 +484,10 @@ public partial class MainWindow : Window, ICmdHost
     }
 
     /// <summary>
-    /// Brings the Steam folder into the custom folder, then brings the cache up to date with all three app folders: only
-    /// the levels that came in or changed are parsed. With <paramref name="rebuild"/> the custom folder is rebuilt from
-    /// scratch and every level parsed again, which is how unsubscribed songs go. The map folder is only read; a map folder
-    /// that cannot be read still leaves the app's own folders syncing.
+    /// Brings the Steam folder into the custom folder and the game's local level folder into the local one, then brings the
+    /// cache up to date with all four app folders: only the levels that came in or changed are parsed. With
+    /// <paramref name="rebuild"/> both copies are rebuilt from scratch and every level parsed again, which is how unsubscribed
+    /// songs go. Those folders are only read; one that cannot be read still leaves the app's own folders syncing.
     /// </summary>
     private async Task CopyAndScanAsync(bool rebuild, IProgress<double>? overall = null, CancellationToken cancellationToken = default)
     {
@@ -488,15 +502,30 @@ public partial class MainWindow : Window, ICmdHost
             _model.SetMessage(_model.Text.Format(rebuild ? "ResyncProgress" : "SyncProgress", percent));
             overall?.Report(Math.Clamp(fraction, 0, 1));
         }
-        var copy = new Progress<MapCopyProgress>(step => Step(step.Total == 0 ? CopyShare : CopyShare * step.Copied / step.Total));
+        // The Steam folder takes the first half of the copy and the game's local folder the second.
+        Progress<MapCopyProgress> Copy(double from) =>
+            new(step => Step(from + (step.Total == 0 ? CopyShare / 2 : CopyShare / 2 * step.Copied / step.Total)));
         Step(0);
         try
         {
             var source = new ReadOnlyDirectoryMapSource(_model.Settings.MapRootDirectory);
-            if (rebuild) await Maps.RebuildCustomAsync(source, copy, cancellationToken);
-            else await Maps.SyncCustomAsync(source, copy, cancellationToken);
+            if (rebuild) await Maps.RebuildCustomAsync(source, Copy(0), cancellationToken);
+            else await Maps.SyncCustomAsync(source, Copy(0), cancellationToken);
         }
         catch (Exception error) when (IsExpectedError(error)) { _model.SetMessage(_model.Text.Format("SyncFailed", error.Message)); }
+        // The levels the game plays from its own folder, read the same way (user report: link auto never opened a map put in
+        // by hand). Many players have none, so a folder that is not there is nothing to report, and its copies stay.
+        var local = _model.Settings.LocalMapRoot;
+        if (local.Length > 0 && Path.IsPathFullyQualified(local) && Directory.Exists(local))
+        {
+            try
+            {
+                var source = new ReadOnlyDirectoryMapSource(local);
+                if (rebuild) await Maps.RebuildLocalAsync(source, Copy(CopyShare / 2), cancellationToken);
+                else await Maps.SyncLocalAsync(source, Copy(CopyShare / 2), cancellationToken);
+            }
+            catch (Exception error) when (IsExpectedError(error)) { _model.SetMessage(_model.Text.Format("SyncFailed", error.Message)); }
+        }
 
         var before = (await _cache.ReadAsync(cancellationToken)).Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
         var service = new MapSyncService(_cache, _cache, new AdofaiTimelineParser());

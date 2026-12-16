@@ -853,7 +853,7 @@ internal static class CmdConsoleTests
             var help = LastOutput(log);
             // The word a bare command means is shown in brackets, not said in a sentence (user rule).
             Assert(help[0] == "playlist [<string>]" && help.Contains("  Options: [-id | -title] [-hidden | -shown] [-copy]")
-                && help.Contains("    -id      Show only the ids.") && help.Contains("  Keywords: base, custom, edited, main, now, link, family, origin, [all]")
+                && help.Contains("    -id      Show only the ids.") && help.Contains("  Keywords: base, custom, local, edited, main, now, link, family, origin, [all]")
                 && help.Contains("    main    The main window's list, in its order."), "help playlist: " + string.Join(" | ", help));
             session.Submit("help clear");
             Lines(LastOutput(log), "clear", "  Clear the screen.");
@@ -897,8 +897,8 @@ internal static class CmdConsoleTests
             Assert(CmdCatalog.NameClash() is null, $"A command and a keyword share the name '{CmdCatalog.NameClash()}'");
             session.Submit("keyword playlist");
             // The word a bare playlist means stands in brackets, so it is seen and not read (user rule).
-            Lines(LastOutput(log), ["playlist keywords: base, custom, edited, main, now, link, family, origin, [all]", "  base    Base songs.",
-                "  custom  Custom songs.", "  edited  Edited songs.", "  main    The main window's list, in its order.", "  now     The loaded song.",
+            Lines(LastOutput(log), ["playlist keywords: base, custom, local, edited, main, now, link, family, origin, [all]", "  base    Base songs.",
+                "  custom  Custom songs.", "  local   Songs from the game's own level folder.", "  edited  Edited songs.", "  main    The main window's list, in its order.", "  now     The loaded song.",
                 "  link    The song the game is playing; the link must be on and the linker connected.",
                 "  family  The loaded song's original with all its edits.", "  origin  The loaded song's original.", "  [all]   Every song."]);
             session.Submit("keyword -o playlist");
@@ -1133,7 +1133,7 @@ internal static class CmdConsoleTests
             Lines(LastOutput(log), "Plum - R");
             host.LoadedId = "20000004";
             session.Submit("playlist nothing");
-            Lines(LastOutput(log), "Use base, custom, edited, main, now, link, family, origin or all.");
+            Lines(LastOutput(log), "Use base, custom, local, edited, main, now, link, family, origin or all.");
             // link is the song the game is playing (user rule), only while the link is on: the window says why not otherwise.
             session.Submit("id link");
             Lines(LastOutput(log), "The link is not on. link start first.");

@@ -19,11 +19,20 @@ namespace Visualizer.Application.Sync;
 /// the player on (GCS.checkpointNum: 0, a checkpoint's respawn tile, the practice start), null from an older mod.
 /// <see cref="Difficulty"/> is the game's judgment difficulty (0 Lenient, 1 Normal, 2 Strict), null from an older mod.
 /// <see cref="Ease"/> is the judgment ease the linker applies in the game now (1 for none), null from a linker without it.
+/// <see cref="Hits"/> are the grades the game gave since the last line, each with its tile, null from a linker without them.
 /// </remarks>
 public sealed record GameSyncMessage(int Protocol, double ModClockMs, double PositionMs, string State, bool Paused,
     int Floor, double Speed, string Path, double PitchRate = 1, double InputOffsetMs = 0, double VisualOffsetMs = 0,
     bool Dead = false, bool? NoFail = null, IReadOnlyList<int>? Judgments = null, int? RestartFloor = null, int? Difficulty = null,
-    double? Ease = null);
+    double? Ease = null, IReadOnlyList<GameHitBatch>? Hits = null);
+
+/// <summary>
+/// The grades one game frame added, in the order the game gave them (HitMargin numbers, read by
+/// <see cref="GameSyncLink.JudgmentNames"/>), with the player's tile before and after them. A counted grade moves the player
+/// one tile on, so the last of them is the tile <paramref name="ToFloor"/>. <paramref name="DeviationMs"/> is how late the
+/// game timed that newest press (negative is early), null when the frame moved no tile or the time was not a timing.
+/// </summary>
+public sealed record GameHitBatch(int FromFloor, int ToFloor, IReadOnlyList<int> Margins, double? DeviationMs);
 
 /// <summary>
 /// A tile the game moved onto, with the song position it was noticed at. The mod only looks once a frame, so the crossing
@@ -56,6 +65,8 @@ public sealed class GameSyncLink
     private const int Capacity = 4000;
     /// <summary>How many state changes the report shows, newest last.</summary>
     private const int ChangeCapacity = 8;
+    /// <summary>How many frames of grades wait for the app's frame at most; it takes them once a frame.</summary>
+    private const int HitCapacity = 256;
 
     private sealed class OwnClock : IMonotonicClock
     {
@@ -86,6 +97,8 @@ public sealed class GameSyncLink
     private GameSyncLevel? _level;
     private string? _modVersion;
     private IReadOnlyList<string>? _judgmentNames;
+    private bool _reportsHits;
+    private readonly List<GameHitBatch> _hits = [];
 
     /// <summary>
     /// <paramref name="clock"/> should be the one the playback session runs on, so a reading's arrival can be compared
@@ -127,6 +140,30 @@ public sealed class GameSyncLink
         lock (_gate) _judgmentNames = names;
     }
 
+    /// <summary>
+    /// Whether the connected linker sends every grade with its tile (<see cref="GameSyncMessage.Hits"/>), as it says in its
+    /// hello. An older one only sends counts, which the app can only pair with its own presses.
+    /// </summary>
+    public bool ReportsHits { get { lock (_gate) return _reportsHits; } }
+
+    /// <summary>Takes what the mod's hello says about sending each grade with its tile.</summary>
+    public void SetReportsHits(bool reports)
+    {
+        lock (_gate) _reportsHits = reports;
+    }
+
+    /// <summary>The grades that arrived since the last call, oldest first. The app's frame takes them once a frame.</summary>
+    public IReadOnlyList<GameHitBatch> TakeHits()
+    {
+        lock (_gate)
+        {
+            if (_hits.Count == 0) return [];
+            var taken = _hits.ToArray();
+            _hits.Clear();
+            return taken;
+        }
+    }
+
     /// <summary>Takes the mod's own version, which it sends first on every connection.</summary>
     public void SetMod(string version)
     {
@@ -159,6 +196,7 @@ public sealed class GameSyncLink
             _lastPositionMs = double.NaN;
             _changes.Clear();
             _crossings.Clear();
+            _hits.Clear();
             // The level's tile times are reference data, not a measurement, so a new window keeps them.
             _playedMs = 0;
             _realMs = 0;
@@ -184,6 +222,8 @@ public sealed class GameSyncLink
             _level = null;
             _modVersion = null;
             _judgmentNames = null;
+            _reportsHits = false;
+            _hits.Clear();
         }
     }
 
@@ -242,6 +282,10 @@ public sealed class GameSyncLink
                     _realMs += gap;
                 }
             }
+            // Every grade is a press to mark, so they pile up until the frame takes them; the newest reading alone would lose some.
+            if (message.Hits is { Count: > 0 } hits)
+                foreach (var hit in hits)
+                    if (_hits.Count < HitCapacity) _hits.Add(hit);
             _accepted++;
             _last = message;
             _lastArrivedMs = arrivedMs;

@@ -12,16 +12,19 @@ public static class SongOrdering
     /// <summary>Sort keys in the order the settings list shows them.</summary>
     public static IReadOnlyList<SongSortField> Fields { get; } = Enum.GetValues<SongSortField>();
 
-    /// <summary>The folders a group name stands for, or null for "All" (and for anything unreadable).</summary>
+    /// <summary>
+    /// The folders a group name stands for, or null for "All" (and for anything unreadable). The game's local levels are
+    /// custom songs too, so they go with the custom ones.
+    /// </summary>
     public static IReadOnlyList<MapKind>? GroupKinds(string? name) =>
         Enum.TryParse<SongGroupField>(name, ignoreCase: true, out var group)
             ? group switch
             {
                 SongGroupField.Base => [MapKind.Base],
-                SongGroupField.Custom => [MapKind.Custom],
+                SongGroupField.Custom => [MapKind.Custom, MapKind.Local],
                 SongGroupField.Edited => [MapKind.Edited],
-                SongGroupField.BaseCustom => [MapKind.Base, MapKind.Custom],
-                SongGroupField.CustomEdited => [MapKind.Custom, MapKind.Edited],
+                SongGroupField.BaseCustom => [MapKind.Base, MapKind.Custom, MapKind.Local],
+                SongGroupField.CustomEdited => [MapKind.Custom, MapKind.Local, MapKind.Edited],
                 SongGroupField.BaseEdited => [MapKind.Base, MapKind.Edited],
                 _ => null
             }

@@ -101,6 +101,23 @@ public sealed record HitWindows(double CountedMs, double PerfectMs, double PureM
         return sign * Math.Clamp(Math.Abs(place), from, Math.Max(from, high - margin));
     }
 
+    /// <summary>
+    /// A timing in the middle of <paramref name="grade"/>'s zone on its side, for a grade the game gave without its timing:
+    /// only where its mark is drawn depends on it. Too early and too late are a quarter past the counted window.
+    /// </summary>
+    public double Typical(HitGrade grade) => grade switch
+    {
+        HitGrade.TooEarly => -CountedMs * 1.25,
+        HitGrade.VeryEarly => -(PerfectMs + CountedMs) / 2,
+        HitGrade.EarlyPerfect => -(PureMs + PerfectMs) / 2,
+        HitGrade.PerfectMinus => -(XPerfectMs + PureMs) / 2,
+        HitGrade.PerfectPlus => (XPerfectMs + PureMs) / 2,
+        HitGrade.LatePerfect => (PureMs + PerfectMs) / 2,
+        HitGrade.VeryLate => (PerfectMs + CountedMs) / 2,
+        HitGrade.TooLate => CountedMs * 1.25,
+        _ => 0
+    };
+
     private static double[] Ordered(double middle, double pure, double perfect, double counted)
     {
         double[] edges = [0, middle, pure, perfect, counted];

@@ -36,7 +36,7 @@ internal static class SettingsStoreTests
         var settings = new VisualizerSettings
         {
             Language = "english", Theme = "dark",
-            MapRootDirectory = @"D:\Maps", DataRootDirectory = @"D:\Store",
+            MapRootDirectory = @"D:\Maps", LocalMapDirectory = @"D:\Worlds", DataRootDirectory = @"D:\Store",
             SongGroup = "All", SongSortKey = "Title", SongSortHighFirst = false, SongListFields = "Notes Path", HidePracticeMaps = false,
             ShowGuideButtons = false, ShowSongInfo = false, AutoSaveSettings = false,
             ResetKey = "Back", StartTriggerKey = "N", VisualizerToggleKey = "F9",
@@ -379,8 +379,11 @@ internal static class SettingsStoreTests
             Assert(hand.JudgmentWindowMs == 40 && hand.UseChordAvoidBefore, "An edited export imports");
 
             // Import into a window that starts from the defaults, then Apply: nothing but the folders may change on the way.
-            var here = new VisualizerSettings { MapRootDirectory = @"C:\Here\Maps", DataRootDirectory = "" };
-            var expected = settings with { MapRootDirectory = here.MapRootDirectory, DataRootDirectory = here.DataRootDirectory };
+            var here = new VisualizerSettings { MapRootDirectory = @"C:\Here\Maps", LocalMapDirectory = @"C:\Here\Worlds", DataRootDirectory = "" };
+            var expected = settings with
+            {
+                MapRootDirectory = here.MapRootDirectory, LocalMapDirectory = here.LocalMapDirectory, DataRootDirectory = here.DataRootDirectory
+            };
             foreach (var (text, named) in new[] { (portable, false), (export, true) })
             {
                 var window = new SettingsPanel(here, new MemorySettingsLayoutStore());
@@ -477,7 +480,7 @@ internal static class SettingsStoreTests
             // The picker starts from the store in use while the box is empty, and only fills the box in.
             string? asked = null;
             window.PickFolder = current => { asked = current; return @"E:\Visualizer"; };
-            var picker = FindAll<Button>(window).Where(button => Equals(button.Content, "파일")).ToList()[1];
+            var picker = FindAll<Button>(window).Where(button => Equals(button.Content, "파일")).ToList()[2];
             picker.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Equal(asked, @"C:\Store\app-data");
             Equal(box.Text, @"E:\Visualizer");

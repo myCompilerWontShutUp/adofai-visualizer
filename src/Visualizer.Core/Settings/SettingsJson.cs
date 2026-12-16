@@ -43,7 +43,7 @@ public static class SettingsJson
     /// out, and importing one keeps this PC's folders, so settings from another PC never move the store.
     /// </summary>
     public static IReadOnlyList<string> MachinePaths { get; } =
-        [nameof(VisualizerSettings.MapRootDirectory), nameof(VisualizerSettings.DataRootDirectory)];
+        [nameof(VisualizerSettings.MapRootDirectory), nameof(VisualizerSettings.LocalMapDirectory), nameof(VisualizerSettings.DataRootDirectory)];
 
     /// <summary>
     /// The name the chord center pair setting had before app 0.6.1, with the opposite meaning. A file that carries it was

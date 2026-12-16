@@ -59,7 +59,7 @@ src/Visualizer.Infrastructure/
   Cache/WorkspaceMapCache              <저장소>/map-cache/library.json, tmp → 원자 교체, FindRepositoryRoot
   Storage/AppStorage                   저장소 결정(%LOCALAPPDATA%\AdofaiVisualizer · 지정 폴더), settings.json, data-root.txt, last-version.txt, 링커용 judgment-ease.txt·key-limiter.txt(`GameKeys.For`가 레인·리셋 키를 Unity 이름으로)
   Storage/StoreMove                    옛 .local/app-data를 공유 저장소로 한 번 복사하며 곡 id(경로 해시)를 새 경로로 다시 씀
-  Storage/MapLibrary                   maps/{base,custom,edited,removed}
+  Storage/MapLibrary                   maps/{base,custom,local,edited,removed} (local = 로컬 맵 폴더 사본, SyncLocalAsync)
   Storage/NoteEditStore                maps/edited/<곡>/<슬롯>/{원본.adofai, edit.json}
   Storage/WorkspaceSongPreferences     songs.json      Storage/SongIdBook  song-ids.json      Storage/SongMarkBook  song-marks.json
   Storage/PinBook                      pins.json (곡 묶음 CmdSong.Family 키별 타일)
@@ -79,7 +79,7 @@ src/Visualizer.App/
                    SettingsPanel(UserControl, .Rows 행 만들기 · .Form 읽기·쓰기 · .Json) + SettingsLayoutStore
                    SongListWindow · SongDetails · NoteEditWindow(+ EditSlotDialog, EditKeysWindow, 도구 패널 BuildPanel)
                    CmdWindow(터미널 화면, ReportEditor 층) · HelpWindow · ConfirmDialog(risky = 주황 아웃라인)
-                   테스트 스위치: MainWindow.UseAppStore · StoreForTests · PlaybackClock · GameSyncPipeName
+                   테스트 스위치: MainWindow.UseAppStore · OpenLinkOnStart · StoreForTests · PlaybackClock · GameSyncPipeName
   Commands/        CmdCatalog(명령·옵션·키워드·파서) · CmdSession(동작·[Y/n]·Tab·copy/prompt/report) · SettingPaths(set/get 이름·잠금)
   ViewModels/      MainViewModel(설정·이력·재생) .Songs(목록·검색·불러오기) .Placement(배치 실패 제안) .Overlay(곡 정보)
   Rendering/       NoteField(Tick, BrushOf) · NoteFieldPalette · NoteEditField(RuleNotes) · FrameStats
@@ -116,7 +116,7 @@ Start     시계 기준점만 기록 (Paused는 같은 지점에서 재개)
 - **입력 정책**: 전역 입력 범위를 켜면 ADOFAI 또는 이 앱이 전경일 때만, UI 입력 편집·설정판·콘솔 중엔 무시. `MainWindow.Busy`(설정판·수정 창)면 메인 창 클릭·검색창 키를 막되 `SettingsHost`·`PreviewBar` 안은 예외. Ctrl+T는 Raw Input의 `ObservedConsoleKey`, 창들은 `ConsoleKeyInWindow`로 삼키기만. 실제 키는 `KeyNames.Real`(IME).
 - **노트 영역 위**: `OverlayArea` 안 `OverlayBand`·`HideOverlayButton`, 위쪽 띠 `TopNotices`(노트 Grid의 마지막 자식: 구간 안내·inspect 띠). **`Show…` 속성은 `MainViewModel.PlaybackProperties`에 이름이 있어야 재생 상태가 바뀔 때 화면이 따라옵니다.**
 - **콘솔**: `CmdCatalog`(명령·옵션·키워드) → `CmdSession`(동작) → `ICmdHost` = `MainWindow.Console.cs`(+ `.Scan.cs`·`.Inspect.cs`·`.Log.cs`). 오래 걸리는 일은 `RunJob`. 앱이 다른 프로그램을 띄우는 곳은 `UpdateScript`(`update.ps1`) 하나.
-- **게임 동기화**: 프레임마다 `MainWindow.FollowGameSync`(앞에서 `AutoFollowGame`, 끝에서 `LogFrame`) → `GameSyncFollower`(`Prepare`·`Follow`·`Stand`·`RestartCut`, 재시작 타일은 링커의 `cp`). link auto의 곡 찾기는 경로, 안 되면 타일 시각(`MainWindow.SongFor(GameSyncLevel…)`·`GameTileCheck.LinesUp`, 레벨마다 한 번 `GameSongOf`), 리다이렉트는 `LoadGameSong`의 `RedirectOf`(곡 묶음 `_model.SongFamily`)·`_autoRedirect`, 불러오기는 `MainViewModel.LoadChosen`(설정은 바꾸지 않음; 넓은 곡은 최대 타일 수 자동이 놓음). 스위치는 `MainViewModel.FollowingGame`, 기준은 `PlaybackSession.ClockFollowsGame`, 되돌리기는 `BackToLoaded`. 파이프 `NamedPipeGameSyncServer.Choose`, inspect `LinkInspection` → `KeyboardInjector`.
+- **게임 동기화**: 프레임마다 `MainWindow.FollowGameSync`(앞에서 `AutoFollowGame`, 끝에서 `LogFrame`) → `GameSyncFollower`(`Prepare`·`Follow`·`Stand`·`RestartCut`, 재시작 타일은 링커의 `cp`). link auto의 곡 찾기는 경로, 안 되면 타일 시각(`MainWindow.SongFor(GameSyncLevel…)`·`GameTileCheck.LinesUp`, 레벨마다 한 번 `GameSongOf`), 리다이렉트는 `LoadGameSong`의 `RedirectOf`(곡 묶음 `_model.SongFamily`)·`_autoRedirect`, 불러오기는 `MainViewModel.LoadChosen`(설정은 바꾸지 않음; 넓은 곡은 최대 타일 수 자동이 놓음). 스위치는 `MainViewModel.FollowingGame`, 기준은 `PlaybackSession.ClockFollowsGame`, 되돌리기는 `BackToLoaded`. 파이프 `NamedPipeGameSyncServer.Choose`(앱이 켜질 때 `OpenGameSync`), inspect `LinkInspection` → `KeyboardInjector`. 판정선 표시는 `MainWindow.GradeFrame`: 따라가는 동안 링커의 `hits`(`GameSyncLink.TakeHits`)를 `NotePressJudge.TakeGameHits`가 타일의 노트에 한 번씩(`GameMarks`면 앱 자신의 눌림은 표시 없음), 예전 링커면 `TakeGameGrades`.
 - **캐시 저장 범위**: 식별자·경로·곡 이름·원문 hash·파서 버전·상태·경고·hit time·타일 번호·hit 종류·체크포인트·미니게임 구간·곡 정보·강제 로드 형식. `ParserVersion`이 다르면 재동기화를 안내합니다.
 
 ## 4. 노트 규칙 요점
@@ -129,7 +129,7 @@ Start     시계 기준점만 기록 (Paused는 같은 지점에서 재개)
 - 동타 레인 우선순위(`SimultaneousNotePlanner.Assign`의 level): ① 중앙에서 두 칸씩 묶은 쌍 ② 한쪽 반 안의 인접 쌍 ③ 중앙을 가로지르는 쌍(4·6레인은 2노트 동타에 언제나 금지, `ChordFits`). 8레인은 표의 자리만(`EightLaneStarts`: `Adjacent`가 2동타를, `Search`의 첫 멤버가 3노트 이상을 거름, 동타 멤버는 구간 패턴 밖 레인도 후보), 6·8레인 블록은 동타 둘까지(8레인 5노트 이상은 혼자). 선호 쌍 `GetPreferredChordLanes()`는 레벨 1부터. `ChordSectionLanes`는 동타 바로 뒤 단타가 그 레인을 피함.
 - 마법진(같은 간격 ±5ms 연속)은 `MagicCircleFinder`(`Find(times, settings, chords)`: `MagicCircleChords`가 꺼지면 동타·단타가 같은 구간끼리만), 고정 타일은 `MagicCircleTiles`(clamp, 설정 값은 유지).
 - 실험적 기능은 `ExperimentalFeatures`가 켜져야 적용: `UseChordAvoidBefore`(`Place`가 앞 단타를 옮김), `UseRestartOnRun`(`TilePatternCursor.RestartCycle`). `NextIntervalTiles`는 고급 설정. `UseChordSectionLanes`·`PreferredChordLane` 같은 계산 값은 예전 설정 파일 읽기용. 향상된 4/8키(`UseEnhancedFourEightKeys`): 단타 상한은 `SinglesUpToFourKeys`(4키 초과는 동타만과 공유, 마법진 고정 타일 수도), 단타 레인은 `GetSingleTiles`(1·2·4키 패턴 타일; 이때 `PlaysByHand`는 꺼지고 4동타 손 번갈아는 `Place`의 `hand`가 따로), 트릴은 `RollLanes`가 화면 레인 수.
-- **배치 코드**: `NoteGenerator`(묶음·키 수 `unit`·`crowded`·`QuickReturnMs`·`busyUntil`) → `TilePatternCursor`(`FreshStart`·`OpenTrill`·`OpenRoll`·`RollHead`·`BesideTrill`·`RestartCycle`) → `SimultaneousNotePlanner.Place`(`Assign`+`Flow`·`Shift`·`LockChords`·`SplitTrills`/`LayRoll`). 트릴 묶음 `TrillRuns`, 롱노트 레인 `HeldUntil`. 함수별 역할은 `docs/code-map.md`.
+- **배치 코드**: `NoteGenerator`(묶음·키 수 `unit`·`crowded`·`QuickReturnMs`·`busyUntil`) → `TilePatternCursor`(`FreshStart`·`OpenTrill`·`OpenRoll`·`RollHead`·`BesideTrill`·`RestartCycle`) → `SimultaneousNotePlanner.Place`(`Assign`+`Flow`·`Shift`·`LockChords`·`SplitTrills`/`LayRoll`, 마지막 `SeparatePairs`: 바로 이어지는 같은 쌍을 비킴). 트릴 묶음 `TrillRuns`, 롱노트 레인 `HeldUntil`. 함수별 역할은 `docs/code-map.md`.
 - 묶음은 `SimultaneousNotePlanner.Group`이 만들고 화면 레인 수에서 자릅니다(나머지는 다음 묶음). 트릴 판정으로 이어진 체인이 동타 판정을 넘으면 같은 시각(`SameInstantMs`)끼리만 묶음(`loose`).
 - 굴림의 패턴 걸음은 `WalksPattern`(패턴 3레인 이상·굴림 길이 이상), 굴림 레인 수 `RollLanes`(한 손이면 4, 향상된 4/8키면 화면 전부). 8레인 트릴은 표의 자리 먼저: 2노트는 `SplitTrills`의 `pairs`·`anywhere`, 3노트 이상은 `LayRoll`의 `InTable`, 표가 막히면 `TableFree`로 판정 간격 안 노트만 표에 두고 나머지는 따로(`LayRoll(…, table: false)`가 예전 규칙). 가운데 쌍은 `IsTrillPair`(짝수 4레인 이상), 트릴의 가운데 쌍 설정은 `TrillCenterPair`(계산 값 `TrillCenterLast`·`TrillCenterNever`). 트릴 뒤 단타가 트릴 레인으로 돌아오지 않게 하는 곳은 커서 `BesideTrill`(굴림 전체 `_lastRoll`)·`Shift`의 `KeepsTrills`·`SplitTrills`의 `ClearsSingle`과 단타 옮기기. 긴 트릴 체인은 `RollPieces`(8레인은 먼저 첫 노트에서 트릴 판정 안까지씩) → `ChainPieces`가 리듬으로 자르고, 이어지는 같은 길이 굴림은 같은 레인(`OpenRoll`·`LayRoll`의 `Again`·`rollRun`), 반대 굴림은 끝 레인에서만(`AtEdge`). 동타 구간 단타는 `Assign`의 `WalksOn`(실제 친 레인에서 이어 감)·`WalksAround`(연타 속도로 한 바퀴 지난 걸음 레인은 쉰 레인보다 먼저)·`ChordWalk`(동타 뒤 패턴 쪽, 끝 쌍이면 돌아감)·쉰 동타 레인 재사용(`RestedChordLane`), `Flow.Walk`는 블록 패턴.
 - 8레인 한 손(`PlaysByHand`, 8레인이면 언제나): `VisualizerSettings.GetPattern(mode, hand)`·`HandOf`·`GetPatternFor`, 커서 `_hand`·`SwitchHand`(새 연타, `NoteGenerator`의 `RunGapFactor`)·`Neighbour`가 손을 넘지 않음, 플래너 `blockPreferred`·`Flow.ByHand`·`LayRoll`의 `byHand`.

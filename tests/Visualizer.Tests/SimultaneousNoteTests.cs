@@ -1078,6 +1078,50 @@ internal static class SimultaneousNoteTests
             Assert(TrillNotes.IsTrill(3, 1, 40, _ => true, k => times[k]) && !TrillNotes.IsTrill(3, 2, 40, _ => true, k => times[k])
                 && !TrillNotes.IsTrill(3, 1, 40, k => k != 0, k => times[k]), "The same rule over other notes");
         });
+        yield return ("Two pairs in a row never take the same two lanes", () =>
+        {
+            // User report: a trill and a chord, two chords or two trills read 1-2 1-2 while the other pair was free. The
+            // rhythms are the reported places, in their own beats, with the user's settings then (trill center never).
+            var settings = UserSettings with { TrillCenterPair = "Never" };
+            var shown = settings.GetVisibleTiles().ToList();
+            double[] Beats(double beat, params double[] counts) => counts.Select(count => count * beat).ToArray();
+            // Chord 5+6, a trill, then chords taking turns: the trill pass took the trill off the center pair onto 4-3, the
+            // pair of the chord right after it (user decision: that chord moves aside and the chords after it keep taking turns).
+            var trillThenChord = Beats(200d / 7, 0, 8, 12, 16, 24, 36, 48, 48, 56, 57, 60, 60, 72, 72, 84, 84, 92, 93, 96, 96, 108, 108);
+            // Two two-note trills in a row (4-3 4-3, 2411672670 at 262.5 s).
+            var trillThenTrill = Beats(250d / 9, 0, 3, 4, 15, 18, 21, 24, 27, 28, 36, 37, 45, 46, 51, 52, 63, 66, 69, 72, 75, 76, 87, 88);
+            // A chord locked with the one before by the enhanced chord rules, then one 167 ms on (3+4 4+3, at 465.7 s).
+            var chordThenChord = Beats(250d / 3, 0, 1, 2, 3, 4, 5, 6, 7, 7, 8, 9, 10, 11, 11, 13, 13, 15, 15, 17, 17, 19, 19, 21, 22, 23, 23);
+            foreach (var (name, times) in new[] { ("trill then chord", trillThenChord), ("trill then trill", trillThenTrill), ("chord then chord", chordThenChord) })
+            {
+                var notes = new NoteGenerator().Generate(times, settings);
+                var drawn = Drawn(notes, settings, shown);
+                for (var e = 1; e < drawn.Count; e++)
+                    Assert(!(drawn[e - 1].Pair && drawn[e].Pair && drawn[e - 1].Lanes.Order().SequenceEqual(drawn[e].Lanes.Order())),
+                        $"{name}: {string.Join("  ", drawn.Select(d => d.Text))}");
+            }
+            Equal(string.Join("  ", Drawn(new NoteGenerator().Generate(trillThenChord, settings), settings, shown).Skip(6).Take(6).Select(d => d.Text)),
+                "3+4  2-1  3+4  1+2  3+4  2-1");
+
+            // The events as drawn: a chord, a two-note trill standing alone, or a single; lanes counted from 1.
+            static List<(bool Pair, int[] Lanes, string Text)> Drawn(IReadOnlyList<VisualizerNote> notes, VisualizerSettings settings, List<int> shown)
+            {
+                bool Tap(int i) => i >= 0 && i < notes.Count && !notes[i].StartsChord && (i == 0 || !notes[i - 1].StartsChord);
+                bool Close(int i) => Tap(i) && Tap(i + 1) && notes[i + 1].HitTimeMs - notes[i].HitTimeMs <= settings.TrillWindowMs;
+                var drawn = new List<(bool, int[], string)>();
+                for (var i = 0; i < notes.Count;)
+                {
+                    var last = i;
+                    while (notes[last].StartsChord) last++;
+                    var trill = last == i && Close(i) && !Close(i - 1) && !Close(i + 1);
+                    if (trill) last = i + 1;
+                    var lanes = Enumerable.Range(i, last - i + 1).Select(k => shown.IndexOf(notes[k].Tile) + 1).ToArray();
+                    drawn.Add((last == i + 1, lanes, trill ? string.Join("-", lanes) : string.Join("+", lanes.Order())));
+                    i = last + 1;
+                }
+                return drawn;
+            }
+        });
         yield return ("The trill center pair is allowed, the last resort, or never taken as a two-note chord never takes it", () =>
         {
             // User rule: a list of three. Last resort is the default and the user's: the center is taken where every other pair

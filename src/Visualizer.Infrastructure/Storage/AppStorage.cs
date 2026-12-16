@@ -140,12 +140,17 @@ public sealed class AppStorage
         return null;
     }
 
-    /// <summary>Checks a root the user typed. Throws with the reason when it cannot be used.</summary>
-    public static string Validate(string path, string? mapRootDirectory)
+    /// <summary>
+    /// Checks a root the user typed against the map folders it must stay clear of (the Steam one and the game's local one).
+    /// Throws with the reason when it cannot be used.
+    /// </summary>
+    public static string Validate(string path, params string?[] mapRootDirectories)
     {
+        ArgumentNullException.ThrowIfNull(mapRootDirectories);
         var root = Normalize(path);
-        if (mapRootDirectory is { Length: > 0 } && Path.IsPathFullyQualified(mapRootDirectory))
+        foreach (var mapRootDirectory in mapRootDirectories)
         {
+            if (mapRootDirectory is not { Length: > 0 } || !Path.IsPathFullyQualified(mapRootDirectory)) continue;
             var maps = Path.GetFullPath(mapRootDirectory);
             if (Within(root, maps) || Within(maps, root))
                 throw new IOException("맵 폴더와 프로그램 저장소는 같거나 서로의 하위 폴더일 수 없습니다.");
@@ -157,10 +162,10 @@ public sealed class AppStorage
     /// Points the store at <paramref name="path"/> for this run and the next launch; an empty path restores the default and
     /// removes the pointer. Existing files are never moved or deleted, so a new root starts empty.
     /// </summary>
-    public void UseRoot(string? path, string? mapRootDirectory)
+    public void UseRoot(string? path, params string?[] mapRootDirectories)
     {
         var pointer = Path.Combine(DefaultRoot, PointerName);
-        var wanted = string.IsNullOrWhiteSpace(path) ? DefaultRoot : Validate(path, mapRootDirectory);
+        var wanted = string.IsNullOrWhiteSpace(path) ? DefaultRoot : Validate(path, mapRootDirectories);
         if (Same(wanted, DefaultRoot))
         {
             if (File.Exists(pointer)) File.Delete(pointer);

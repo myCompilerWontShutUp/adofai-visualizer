@@ -87,7 +87,8 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// The game link is console-only: there is no setting, and the pipe stays closed until link start asks for it.
+    /// The game link has no setting: the pipe opens with the app (user request) and stays closed after link stop until link
+    /// start opens it again.
     /// </summary>
     private GameSyncLink? _sync;
     private NamedPipeGameSyncServer? _syncServer;
@@ -132,8 +133,9 @@ public partial class MainWindow
 
     /// <summary>
     /// The link's part in the judgment bar, once a frame (user request): while the linker says so, the game's own difficulty
-    /// sets the windows, and the grades the game gave go to the presses just made, so the bar shows the game's grading
-    /// itself rather than this app's estimate of it.
+    /// sets the windows, and the bar shows the game's grading itself rather than this app's estimate of it. While following
+    /// a linker that sends every grade with its tile, those are the marks, each on the note the game graded; an older
+    /// linker only sends counts, and its grades go to the presses just made.
     /// </summary>
     private void GradeFrame()
     {
@@ -143,6 +145,7 @@ public partial class MainWindow
             playback.GameDifficulty = null;
             playback.GameEase = null;
             _gameGrades.Reset();
+            _model.Presses.GameMarks = false;
             return;
         }
         var (reading, _) = Sync.Latest;
@@ -150,8 +153,20 @@ public partial class MainWindow
         // A linker that says nothing of the ease applies none, whatever the settings ask for.
         playback.GameEase = reading is null ? null : reading.Ease ?? 1;
         var grades = _gameGrades.Take(reading?.Judgments, Sync.JudgmentNames);
-        if (grades.Count == 0 || playback.State != PlaybackState.Playing) return;
+        var hits = Sync.TakeHits();
         var difficulty = HitGrading.DifficultyOf(_model.Settings.JudgmentBarDifficulty);
+        // The game's tiles are the song's only while the playhead follows the game.
+        _model.Presses.GameMarks = Sync.ReportsHits && playback.ClockFollowsGame;
+        if (_model.Presses.GameMarks)
+        {
+            var names = Sync.JudgmentNames;
+            foreach (var hit in hits)
+                _model.Presses.TakeGameHits(playback, hit.FromFloor, hit.ToFloor,
+                    hit.Margins.Select(margin => GameGrades.GradeAt(margin, names?.Count ?? GameGrades.CurrentCount, names)).ToList(),
+                    hit.DeviationMs, difficulty);
+            return;
+        }
+        if (grades.Count == 0 || playback.State != PlaybackState.Playing) return;
         var fallback = HitGrading.Fallback(playback.GameDifficulty ?? difficulty, playback.JudgmentEase);
         _model.Presses.TakeGameGrades(grades, playback.TimelineTimeMs - playback.Offsets.TotalMs, GradeWithinMs,
             mark => (playback.HitWindowsOf(mark.Note, difficulty) ?? fallback).Grade(mark.DeviationMs));
@@ -186,11 +201,7 @@ public partial class MainWindow
         // Without the game the notes would run on alone from wherever it left them: the song goes back to how loading
         // leaves it (user rule).
         var reset = stop && _model.BackToLoaded();
-        if (start)
-        {
-            _syncServer ??= new NamedPipeGameSyncServer(Sync, GameSyncPipeName);
-            _syncServer.Start();
-        }
+        if (start) OpenGameSync();
         if (restart) Sync.Reset();
         var lines = GameSyncLink.Lines(Sync.Report(), _syncServer?.Listening == true,
             _syncServer?.Connected == true, _syncServer?.Problem, AppInfo.Version).ToList();
@@ -266,11 +277,17 @@ public partial class MainWindow
     /// would be (its tiles are still matched first, and a refusal says why).
     /// </summary>
     private (string Path, string Song)? _autoRedirect;
+    /// <summary>
+    /// The game's level last found missing from the song list, and the list it was missing from: looked for again only when
+    /// either changes, and said on the main window once per path.
+    /// </summary>
+    private (GameSyncLevel Level, IReadOnlyList<MapCacheEntry> Songs)? _autoMissing;
 
     IReadOnlyList<string> ICmdHost.GameSyncAuto(bool on)
     {
         _linkAuto = on;
         _autoLoadedPath = null;
+        _autoMissing = null;
         _autoRedirect = null;
         _autoTried = null;
         _autoRefusedAt = double.NaN;
@@ -333,6 +350,7 @@ public partial class MainWindow
     {
         var gamePath = level.Path;
         if (string.IsNullOrWhiteSpace(gamePath) || string.Equals(_autoLoadedPath, gamePath, StringComparison.OrdinalIgnoreCase)) return;
+        if (_autoMissing is { } gone && ReferenceEquals(gone.Level, level) && ReferenceEquals(gone.Songs, _model.AllSongs)) return;
         // The song list is searched only when a redirect could change what is wanted or something has to be loaded.
         var song = RedirectMap.Count > 0 ? GameSongOf(level) : null;
         var (target, missing) = song is null ? (null, null) : RedirectOf(song);
@@ -343,14 +361,21 @@ public partial class MainWindow
             return;
         }
         if (Busy || _settingsPanel is not null) return;
-        _autoLoadedPath = gamePath;
-        _autoRedirect = null;
         if ((song ?? GameSongOf(level)) is not { } game)
         {
+            // Not found is not the last word (user report: a local map never opened): the path stays open, so the level sent
+            // again or a song list a sync changed is looked through once more. It is said once per path.
+            var told = _autoMissing is { } missed && string.Equals(missed.Level.Path, gamePath, StringComparison.OrdinalIgnoreCase);
+            _autoMissing = (level, _model.AllSongs);
+            // The game left the song loaded before, so going back to it is a move again.
+            _autoLoadedPath = null;
             _autoNote = T("AutoNotListed", gamePath);
-            _model.SetMessage(_model.Text["GameSongMissing"]);
+            if (!told) _model.SetMessage(_model.Text["GameSongMissing"]);
             return;
         }
+        _autoLoadedPath = gamePath;
+        _autoRedirect = null;
+        _autoMissing = null;
         _model.LoadChosen(target ?? game, null);
         if (target is not null) _autoRedirect = (gamePath, target.Id);
         ForgetGuide();
@@ -547,10 +572,15 @@ public partial class MainWindow
         _followProblem = null;
         ((ICmdHost)this).GameSyncAuto(auto);
         _model.BackToLoaded();
-        _syncServer = new NamedPipeGameSyncServer(Sync, GameSyncPipeName);
-        _syncServer.Start();
+        OpenGameSync();
         Log("LogLinkRestarted");
         return [T("LinkerRestarted"), .. ((ICmdHost)this).GameSync(false, false, false)];
+    }
+
+    private void OpenGameSync()
+    {
+        _syncServer ??= new NamedPipeGameSyncServer(Sync, GameSyncPipeName);
+        _syncServer.Start();
     }
 
     private void StopGameSync()

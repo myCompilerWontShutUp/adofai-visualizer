@@ -1742,7 +1742,7 @@ public sealed class CmdSession
     private void Delete(CmdLine line, bool yes)
     {
         if (SongFor(line) is not { } song) return;
-        var after = song.Kind == "custom" ? T("DeleteCustom") : T("DeleteForGood");
+        var after = song.Kind is "custom" or "local" ? T("DeleteCustom") : T("DeleteForGood");
         Confirm(yes, T("AskDelete", song.Title, after), answer =>
         {
             if (!answer) { Write(T("Cancelled")); return; }
@@ -2467,7 +2467,10 @@ public sealed class CmdSession
         {
             var current = _host.Settings;
             // This PC's folders stay (user rule).
-            var defaults = new VisualizerSettings { MapRootDirectory = current.MapRootDirectory, DataRootDirectory = current.DataRootDirectory };
+            var defaults = new VisualizerSettings
+            {
+                MapRootDirectory = current.MapRootDirectory, LocalMapDirectory = current.LocalMapDirectory, DataRootDirectory = current.DataRootDirectory
+            };
             var count = Changes(current, defaults).Count;
             if (count == 0)
             {
@@ -2504,6 +2507,7 @@ public sealed class CmdSession
             "clear-next-checkpoint-key" => "keys.next",
             "clear-settings-key" => "keys.settings",
             "map-folder" => "advanced.map-folder",
+            "local-folder" => "advanced.local-folder",
             _ => "advanced.data-folder"
         })!;
         if (clears && SettingPaths.Format(path, _host.Settings) == "none")

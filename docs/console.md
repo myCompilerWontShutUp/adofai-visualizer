@@ -96,7 +96,7 @@ Ctrl+T로 여는 콘솔의 **명령·옵션·키워드·설정 이름 전부**�
 | | `import <json>` | -proceed | | 설정 JSON 적용 |
 | | `rollback` | -proceed | | 마지막 설정 변경 되돌리기 |
 | | `reset` | -proceed | | 설정 초기화 |
-| | `do <action>` | | clear-previous-checkpoint-key, clear-next-checkpoint-key, clear-settings-key, map-folder, data-folder, view-playlist-details | 설정판의 동작 |
+| | `do <action>` | | clear-previous-checkpoint-key, clear-next-checkpoint-key, clear-settings-key, map-folder, local-folder, data-folder, view-playlist-details | 설정판의 동작 |
 | 콘솔 | `copy [<count>]` | -commands, -answers, -count, -paste | | 화면 메시지 복사 |
 | | `paste [<count>]` | -commands, -answers, -count, -copy | | 화면 메시지 다시 찍기 |
 | | `prompt [<title>]` | -copy | `[list]` | 저장된 프롬프트 채우기 |
@@ -120,7 +120,7 @@ Ctrl+T로 여는 콘솔의 **명령·옵션·키워드·설정 이름 전부**�
 - **`keyword [<cmd>]`** — 인자가 없거나 `list`면 키워드와 그것을 받는 명령의 표, 명령을 주면 그 명령의 키워드, **키워드 낱말 하나**를 주면 그 뜻과 받는 명령(명령마다 뜻이 다르면 줄마다). `-options`면 옵션까지.
 - **`version`** — 앱 버전만 **바로** 찍습니다(`Visualizer 1.0.5`, 사용자 규칙: 저장소에 묻느라 기다리지 않게). `-check`는 예전 동작으로, 적용 날짜·빌드 시각(실행 파일의 시각)을 더하고 저장소에 물어 **최신인지** 알립니다(`update.ps1 -Check`의 `git fetch`라 잠시 걸림). `-number`는 숫자만 찍고 묻지 않습니다. `-number`와 `-check`는 함께 쓸 수 없습니다. 적용 날짜는 빌드에 적힌 릴리스 날짜이며 맵 캐시의 갱신 시각이 아닙니다. 파서가 바뀐 릴리스는 최신 앱에서도 Map Sync 후 곡을 다시 불러와야 새 타이밍을 씁니다.
 - **`fps`** — 앱이 자기 프레임만 재는 진단: 도착 간격과 합성기 간격, 앱이 한 프레임에 쓴 시간, GC 횟수, 렌더 티어, 원인을 짚는 마지막 줄(MMCSS·GC 지연 모드 상태 포함). `-restart`는 찍은 뒤 측정을 새로 시작합니다. 게임이나 시스템에서 읽는 값은 없습니다.
-- **`link [<what>]`** — 인자 없으면 읽기 전용 링커가 보내는 상태(읽기 간격·지연의 흔들림·게임 상태·배속·레벨·상태 변화, `Mod`·`Auto` 줄). `start` 파이프 열기 · `stop` 닫기 · `tiles` 게임의 타일 시각과 불러온 곡 대조 · `follow` 게임 시계 따라가기 · `unfollow` 그만 · `again` 측정 새로 · `auto` 게임이 옮긴 곡을 불러오고 스스로 대조·따라가기 · `manual` 그만. 게임에 아무것도 보내지 않고 저장하지 않습니다. 따라가기의 거절 규칙(곡 중간부터 준비됨·배속≠100%·타일 불일치)은 `docs/game-sync-plan.md`. **`stop`은 link auto도 끕니다**(manual로 돌아옴, 사용자 규칙: 링크가 닫히면 스스로 맞출 것이 없음). 파이프를 다시 열어도 auto는 꺼진 채입니다.
+- **`link [<what>]`** — 인자 없으면 읽기 전용 링커가 보내는 상태(읽기 간격·지연의 흔들림·게임 상태·배속·레벨·상태 변화, `Mod`·`Auto` 줄). 파이프는 **앱이 켜질 때 열립니다**(사용자 요청, `link start`가 필요 없음). `start` 닫힌 파이프 다시 열기 · `stop` 닫기 · `tiles` 게임의 타일 시각과 불러온 곡 대조 · `follow` 게임 시계 따라가기 · `unfollow` 그만 · `again` 측정 새로 · `auto` 게임이 옮긴 곡을 불러오고 스스로 대조·따라가기 · `manual` 그만. 게임에 아무것도 보내지 않고 저장하지 않습니다. 따라가기의 거절 규칙(곡 중간부터 준비됨·배속≠100%·타일 불일치)은 `docs/game-sync-plan.md`. **`stop`은 link auto도 끕니다**(manual로 돌아옴, 사용자 규칙: 링크가 닫히면 스스로 맞출 것이 없음). 파이프를 다시 열어도 auto는 꺼진 채입니다.
 - **`inspect <what>`** — 측정 전용 독립 명령. `start`는 물어본 뒤 비주얼라이저 노트대로 레인 키를 게임에 보내고, `stop`·Esc는 모두 떼며 종료합니다. 링크 켜짐·link auto 꺼짐·같은 곡·게임 실패 방지 모드가 필요하고, 게임이 전경일 때만 키를 보냅니다(AGENTS 안전 규칙 6). 카운트다운 중에는 설정의 8개 레인 키와 Space·Enter를 한 번씩 사전 입력합니다(40ms 간격·25ms 탭, 첫 노트 100ms 전 마감, 늦게 시작하면 들어갈 키만, 게임 창을 기다리는 동안 예약 유지·전송 사이 40ms 간격). **`-flow start`**(`-f` 별칭)는 키·노트·레인·곡 시각(ms)·게임 타일·늦은 정도(ms)와 문제 판정을 한 줄씩 출력하며 **종료까지 `Visualizer>`를 내놓지 않고 입력을 버립니다**. 콘솔을 닫았다 열어도 진행 중 잠금은 유지됩니다. 측정이 끝나거나 Esc로 멈추면 마지막 판정·종료 이유를 출력하고 프롬프트가 돌아옵니다. 이미 측정 중이면 새 실행을 거절합니다. **`result`**는 마지막 결과, **`-runs:3 result`**는 최근 세 개, **`-runs:* result`**는 남은 전체(기본 1)입니다. 결과는 메모리만 사용하며 앱 종료 때 사라집니다. `-flow`는 start, `-runs`는 result에만 씁니다. 기존 -inspect 옵션은 제거했습니다.
 - **`restart <what>`**(사용자 요청: 게임 쪽 문제 뒤에 되돌아갈 길) — `linker`는 묻지 않고 링크 전체를 버리고 다시 엽니다: 파이프·게임이 보낸 값·측정·따라가기·inspect·link auto의 기억(켜짐 여부는 유지)을 지우고 곡을 불러온 직후 상태로 되돌린 뒤 파이프를 새로 엽니다. 게임의 링커는 2초 안팎에 스스로 다시 붙으므로 게임은 다시 켜지 않아도 됩니다. `app`은 물어본 뒤(`-proceed`로 건너뜀) 앱을 닫고 `update.ps1 -RestartOnly -Build <지금 빌드>`가 앱이 사라지기를 기다렸다가 같은 빌드(Debug·Release)를 다시 켭니다(받기·빌드 없음, git 불필요).
 - **게임이 두 번 실행될 때**(사용자 제보): 파이프가 게임을 최대 4개까지 동시에 받고, 그중 앞에 있는 게임 → 지금 따라가던 게임(소식이 0.5초 안에 있으면) → 가장 최근에 소식을 보낸 게임 순으로 하나만 따라갑니다. 게임을 바꾸면 링크는 그 게임의 인사·타일 시각부터 다시 시작합니다. `link`에 `Games` 줄, `log`에 연결된 게임 수가 나옵니다. inspect는 링크가 따라가는 게임에만 키를 보내고, 링크가 다른 게임으로 옮겨 가면 멈춥니다.
@@ -135,7 +135,7 @@ Ctrl+T로 여는 콘솔의 **명령·옵션·키워드·설정 이름 전부**�
 - **`song`** — 불러온 곡 정보(`info now`와 같음). `-id`·`-title`은 그것만.
 - **`info <id>`** — id·제목·아티스트·제작자·종류·길이·노트 수(누르는 노트)·롱노트·자동 노트·난이도·체크포인트 수·슬롯(원곡은 origin)·숨김·경로.
 - **`id [<string>]`·`title [<string>]`** — 곡 묶음의 id·제목. 수정본은 슬롯을 붙입니다. 기본 `now`. `id -title`·`title -id`는 둘 다.
-- **곡 묶음 낱말**: `base` 기본 맵 · `custom` 커스텀 · `edited` 수정본 · `main` 메인 화면 목록(그 순서) · `now` 불러온 곡 · `link` 게임에서 플레이 중인 곡(링크가 켜져 있고 링커가 연결됐을 때만, `link auto`처럼 원곡 우선 — 아니면 이유를 알리고 멈춤) · `family` 불러온 곡의 원곡과 모든 수정본 · `origin` 불러온 곡의 원곡 · `all` 모든 곡.
+- **곡 묶음 낱말**: `base` 기본 맵 · `custom` 커스텀 · `local` 로컬 맵 폴더의 맵(게임 Worlds 폴더 사본, 곡 그룹에서는 커스텀과 함께) · `edited` 수정본 · `main` 메인 화면 목록(그 순서) · `now` 불러온 곡 · `link` 게임에서 플레이 중인 곡(링크가 켜져 있고 링커가 연결됐을 때만, `link auto`처럼 원곡 우선 — 아니면 이유를 알리고 멈춤) · `family` 불러온 곡의 원곡과 모든 수정본 · `origin` 불러온 곡의 원곡 · `all` 모든 곡.
 - **`load <title>`** — 5절.
 - **`playlist [<string>]`** — 곡 묶음의 `id · 종류 · 제목`. 기본 `all`. `-hidden`은 숨긴 곡만, `-shown`은 보이는 곡만, `-id`·`-title`은 그것만.
 - **`checkpoint [<number>]`** — 불러온 곡의 시작 위치를 체크포인트로 옮깁니다(메인 화면 목록에서 고른 것과 같음: 정지 상태로 다시 준비, 구간 칸은 비움, 게임 따라가기는 끝남). 번호는 **메인 화면이 붙이는 번호 그대로**(곡 처음은 번호가 아니라 "the beginning"). `first` 곡 처음 · `last` 마지막 · `next`·`previous` 한 칸씩, **양 끝에서 순환**. 인자 없으면 지금 자리(`… starts at checkpoint 2 (tile 120), of 6.`), `list`는 목록(쓰는 자리에 `>`). 곡이 없거나 체크포인트가 없는 맵이면 이유만.
@@ -270,7 +270,7 @@ Ctrl+T로 여는 콘솔의 **명령·옵션·키워드·설정 이름 전부**�
 | `last` | 바로 앞 명령 (help·option·keyword) · 마지막 체크포인트 (checkpoint) |
 | `all` | 전부 (playlist·id·title: 모든 곡 · note: 모든 노트 · scannow: 모든 영역 · install: 이 버전 전체(`-reinstall`) · log: 남은 모든 줄 · redirect: `erase all`로 모든 리다이렉트) · 핀 목록 (pin) |
 | `now` | 불러온 곡 (info·id·title·playlist·hide·show·edit·remove·delete·pin·unpin) · 지금 화면, 수정 중이면 수정 중인 레인 (note) |
-| `base` · `custom` · `edited` · `main` · `family` · `origin` | 곡 묶음 (id·title·playlist) — 기본 맵 · 커스텀 · 수정본 · 메인 화면 목록 · 원곡과 모든 수정본 · 원곡 |
+| `base` · `custom` · `local` · `edited` · `main` · `family` · `origin` | 곡 묶음 (id·title·playlist) — 기본 맵 · 커스텀 · 로컬 맵 폴더 · 수정본 · 메인 화면 목록 · 원곡과 모든 수정본 · 원곡 |
 | `origin` · `edited` | 불러온 수정본의 원곡 · 불러온 원곡의 수정본 (load) |
 | `first` · `next` · `previous` | 곡 처음 · 다음 · 이전 체크포인트 (checkpoint) |
 | `start` · `stop` · `tiles` · `follow` · `unfollow` · `again` · `auto` · `manual` | 게임 링크 (link), start·stop은 측정 시작·종료 (inspect) |
@@ -280,7 +280,7 @@ Ctrl+T로 여는 콘솔의 **명령·옵션·키워드·설정 이름 전부**�
 | `result` | 측정 결과 (inspect) |
 | `on` · `off` | 켜기 · 끄기 (autosave) |
 | `create` · `write` · `print` · `done` · `undone` · `ask` · `state` · `erase` · `sweep` · `rename` · `colon` | 메모 동작 (report) · `erase`는 기록 비우기 (log) · 리다이렉트 지우기 (redirect) |
-| `clear-previous-checkpoint-key` · `clear-next-checkpoint-key` · `clear-settings-key` · `map-folder` · `data-folder` · `view-playlist-details` | 설정판 동작 (do) |
+| `clear-previous-checkpoint-key` · `clear-next-checkpoint-key` · `clear-settings-key` · `map-folder` · `local-folder` · `data-folder` · `view-playlist-details` | 설정판 동작 (do) |
 
 ## 12. 설정 이름 (`구역.설정`)
 
@@ -351,6 +351,7 @@ Ctrl+T로 여는 콘솔의 **명령·옵션·키워드·설정 이름 전부**�
 | `advanced.next-gap` | NextIntervalTiles | 토글 |
 | `advanced.both-gaps` | BothIntervalTiles | 토글 (켜면 next-gap보다 우선) |
 | `advanced.map-folder` | MapRootDirectory | 폴더 |
+| `advanced.local-folder` | LocalMapDirectory | 폴더 또는 `auto`(문서\A Dance of Fire and Ice\Worlds) |
 | `advanced.data-folder` | DataRootDirectory | 폴더 또는 `auto` |
 | `advanced.process` | AdofaiProcessName | 글자 |
 | `experimental.chord-before` | ChordAvoidBeforeLanes | 토글 |

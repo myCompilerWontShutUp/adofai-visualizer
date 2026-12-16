@@ -57,6 +57,8 @@ internal static class Program
     {
         // Windows built here must never read or write the real settings and song list; tests use their own folders.
         Visualizer.App.Views.MainWindow.UseAppStore = false;
+        // Nor take the game link's pipe, which a running app may hold; a test that needs one names its own.
+        Visualizer.App.Views.MainWindow.OpenLinkOnStart = false;
         if (args.Length is not (1 or 3 or 4) || !Path.IsPathFullyQualified(args[0])
             || args.Length >= 3 && (args[1] != "--read-only-map-root" || !Path.IsPathFullyQualified(args[2]))
             || args.Length == 4 && args[3] != "--compare-game-rules")

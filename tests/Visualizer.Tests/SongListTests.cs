@@ -530,6 +530,63 @@ internal static class SongListTests
             foreach (var folder in new[] { home, steam }) Directory.Delete(folder, recursive: true);
         }),
 
+        ("The game's local level folder is copied into a folder of its own, only read, and listed with the custom songs", () =>
+        {
+            // User report: link auto never opened a map put in by hand. The game plays it from its own folder, which sync never
+            // read; that folder is now copied as the Steam one is (user decision: a setting, synced into maps/local).
+            var home = Path.Combine(artifactRoot, "local-home");
+            var worlds = Path.Combine(artifactRoot, "local-worlds");
+            foreach (var folder in new[] { home, worlds }) if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            Directory.CreateDirectory(Path.Combine(worlds, "He_He_He"));
+            File.WriteAllText(Path.Combine(worlds, "He_He_He", "main.adofai"), "{\"angleData\":[0]}");
+            File.WriteAllText(Path.Combine(worlds, "He_He_He", "backup.adofai"), "{\"angleData\":[0]}");
+            var maps = new MapLibrary(AppStorage.At(home));
+            var source = new ReadOnlyDirectoryMapSource(worlds);
+
+            Equal(maps.SyncLocalAsync(source).GetAwaiter().GetResult(), 1);
+            var copy = Path.Combine(maps.LocalRoot, "He_He_He", "main.adofai");
+            Assert(File.Exists(copy) && !File.Exists(Path.Combine(maps.LocalRoot, "He_He_He", "backup.adofai")), "The level is copied, its backup is not");
+            Assert(!Directory.Exists(maps.CustomRoot), "Nothing goes among the Steam copies");
+            Assert(maps.Roots.SequenceEqual([maps.BaseRoot, maps.CustomRoot, maps.LocalRoot, maps.EditedRoot]), "Scanned with the others");
+            var entry = new MapCacheEntry("l", maps.LocalRoot, Path.Combine("He_He_He", "main.adofai"), "He He He",
+                MapParseStatus.Supported, null, [], "", "test");
+            Equal(maps.KindOf(entry), MapKind.Local);
+            Assert(SongOrdering.GroupKinds("Custom")!.Contains(MapKind.Local) && SongOrdering.GroupKinds("BaseCustom")!.Contains(MapKind.Local)
+                && !SongOrdering.GroupKinds("Base")!.Contains(MapKind.Local) && !SongOrdering.GroupKinds("Edited")!.Contains(MapKind.Local),
+                "Listed with the custom songs");
+            var id = SongIds.Assign([("l", (int)MapKind.Local)])["l"];
+            Assert(id[0] == '3' && SongIds.LooksLikeId(id), "Its id starts with 3: " + id);
+            // link auto finds it by its path, as the game names its own copy.
+            Assert(MainWindow.GamePlays(Path.Combine(@"C:\Users\me\Documents\A Dance of Fire and Ice\Worlds", "He_He_He", "main.adofai"),
+                entry.RelativePath), "The game's path is this song");
+
+            // A level taken out of the game's folder leaves on a rebuild; the game's folder is never written.
+            Directory.Delete(Path.Combine(worlds, "He_He_He"), recursive: true);
+            Directory.CreateDirectory(Path.Combine(worlds, "Other"));
+            File.WriteAllText(Path.Combine(worlds, "Other", "main.adofai"), "{\"angleData\":[0,0]}");
+            Equal(maps.RebuildLocalAsync(source).GetAwaiter().GetResult(), 1);
+            Assert(!File.Exists(copy) && File.Exists(Path.Combine(maps.LocalRoot, "Other", "main.adofai")), "The copies follow the folder");
+            Assert(Directory.GetFiles(worlds, "*", SearchOption.AllDirectories).Length == 1, "The game's folder is as it was");
+            // A folder that is the store, holds it or sits in it is refused: the copy would read what it writes.
+            foreach (var overlapping in new[] { home, maps.LocalRoot, artifactRoot })
+                Throws<IOException>(() => maps.SyncLocalAsync(new ReadOnlyDirectoryMapSource(overlapping)).GetAwaiter().GetResult());
+
+            // The setting: empty is the game's own folder in Documents, a path has to be a full one, and the data folder
+            // stays clear of it as of the map folder.
+            var settings = new VisualizerSettings();
+            Equal(settings.LocalMapDirectory, "");
+            Equal(settings.LocalMapRoot, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "A Dance of Fire and Ice", "Worlds"));
+            Equal((settings with { LocalMapDirectory = @" D:\Levels " }).LocalMapRoot, @"D:\Levels");
+            Assert((settings with { LocalMapDirectory = "Levels" }).ValidateFields().Any(error => error.Field == nameof(VisualizerSettings.LocalMapDirectory)),
+                "A relative path is refused");
+            Assert((settings with { LocalMapDirectory = @"D:\Levels", DataRootDirectory = @"D:\Levels\store" }).ValidateFields()
+                .Any(error => error.Field == nameof(VisualizerSettings.DataRootDirectory)), "The data folder cannot sit in it");
+            Throws<IOException>(() => AppStorage.Validate(Path.Combine(worlds, "store"), VisualizerSettings.DefaultMapRoot, worlds));
+            Assert(SettingsJson.MachinePaths.Contains(nameof(VisualizerSettings.LocalMapDirectory)), "Another PC's folder is never taken in");
+
+            foreach (var folder in new[] { home, worlds }) Directory.Delete(folder, recursive: true);
+        }),
+
         ("The song box marks new, recently and forced songs until they are loaded; new is kept in the app store", () =>
         {
             // User request: besides unsupported, new songs, forced songs and edits just saved are marked in the song box.
@@ -776,7 +833,7 @@ internal static class SongListTests
             var renewed = SongIds.Assign(songs, old, dice);
             Assert(renewed.Values.All(id => id[1..].Any(char.IsAsciiLetterLower)) && renewed["base-song"][0] == '0', "Old ids are replaced");
             Assert(!SongIds.Matches("01234567", 0) && SongIds.Matches("0abc1234", 0) && !SongIds.Matches("0ABC1234", 0), "The new form only");
-            Assert(SongIds.LooksLikeId("12345678") && SongIds.LooksLikeId("2Ab3c4d5") && !SongIds.LooksLikeId("32345678") && !SongIds.LooksLikeId("1234567"),
+            Assert(SongIds.LooksLikeId("12345678") && SongIds.LooksLikeId("2Ab3c4d5") && SongIds.LooksLikeId("3abcdefg") && !SongIds.LooksLikeId("42345678") && !SongIds.LooksLikeId("1234567"),
                 "What load tries as an id");
             // Many ids never repeat, and none reads as a number.
             var many = SongIds.Assign(Enumerable.Range(0, 3000).Select(i => ("song" + i, i % 3)), null, new Random(11));

@@ -857,6 +857,10 @@ internal static class GameSyncTests
                 Level("999");
                 Assert(Frames(() => Status().Contains("not in the song list", StringComparison.Ordinal)), "It says so: " + Status());
                 Equal(model.LoadedEntry?.Id, "b");
+                // Not the last word (user report: a local map never opened): a sync that brings it in has it loaded while the
+                // game stays on it.
+                model.SetLibrary([original, other, stale, Song("n", @"999\main.adofai")]);
+                Assert(Frames(() => model.LoadedEntry?.Id == "n"), "Brought in by a sync, it loads: " + model.LoadedEntry?.Id + " " + Status());
                 // Back to a song the list has: loaded again, as it is another move.
                 Level("3011005213");
                 Assert(Frames(() => model.LoadedEntry?.Id == "a"), "Moving back loads it again: " + model.LoadedEntry?.Id);
@@ -1806,7 +1810,8 @@ internal static class GameSyncTests
             // Its own pipe name: the real one may be held by an app the user is running, and tests never fight it.
             var name = "adofai-visualizer-sync-test-" + Guid.NewGuid().ToString("N");
             MainWindow.GameSyncPipeName = name;
-            // The real host, not a fake one: the pipe must stay shut until asked, and must not outlive the window.
+            // The real host, not a fake one: a window that has not loaded keeps the pipe shut until asked, and the pipe must not
+            // outlive the window.
             var window = EnglishWindow();
             var host = (ICmdHost)window;
             Assert(host.GameSync(false, false, false)[0].Contains("Not listening", StringComparison.Ordinal), "Shut to begin with");
@@ -1830,9 +1835,28 @@ internal static class GameSyncTests
             var second = EnglishWindow();
             ((ICmdHost)second).GameSync(true, false, false);
             second.Close();
-            using var after = new NamedPipeClientStream(".", name, PipeDirection.Out);
-            Throws<TimeoutException>(() => after.Connect(500));
-            MainWindow.GameSyncPipeName = NamedPipeGameSyncServer.PipeName;
+            using (var after = new NamedPipeClientStream(".", name, PipeDirection.Out))
+                Throws<TimeoutException>(() => after.Connect(500));
+
+            // The app opens the link as it starts (user request): no link start, and link stop still shuts it.
+            MainWindow.OpenLinkOnStart = true;
+            var started = EnglishWindow();
+            try
+            {
+                started.Show();
+                var opened = (ICmdHost)started;
+                Assert(opened.GameSync(false, false, false)[0].StartsWith("Listening", StringComparison.Ordinal), "Open once loaded");
+                using (var game = new NamedPipeClientStream(".", name, PipeDirection.Out))
+                    game.Connect(5000);
+                Assert(opened.GameSync(false, true, false)[0].Contains("Not listening", StringComparison.Ordinal), "link stop shuts it");
+                Assert(opened.GameSync(true, false, false)[0].StartsWith("Listening", StringComparison.Ordinal), "link start opens it again");
+            }
+            finally
+            {
+                started.Close();
+                MainWindow.OpenLinkOnStart = false;
+                MainWindow.GameSyncPipeName = NamedPipeGameSyncServer.PipeName;
+            }
         });
 
         yield return ("The pipe takes in a second game and follows the one that is playing", () =>
@@ -1942,6 +1966,24 @@ internal static class GameSyncTests
             Equal(link.Report()!.Last!.Difficulty, (int?)null);
             Equal(link.Report()!.Last!.Ease, (double?)null);
 
+            // Every grade with its tile, exactly as tools/GameSyncMod writes them: they pile up until the frame takes them,
+            // so a reading replaced by the next one never loses a press. A batch that is not whole numbers is left out.
+            Assert(!link.ReportsHits, "A hello without it says nothing of sending grades");
+            Send("""{"v":2,"t":60,"pos":8360,"st":"PlayerControl","paused":false,"floor":129,"speed":1,"path":"C:\\maps\\main.adofai","hits":[{"f0":127,"f":129,"g":[3,5],"d":-4.5},{"f0":129,"f":129,"g":[0]},{"f0":129,"f":130,"g":["x"]}]}""");
+            Send("""{"v":2,"t":70,"pos":8370,"st":"PlayerControl","paused":false,"floor":130,"speed":1,"path":"C:\\maps\\main.adofai","hits":[{"f0":129,"f":130,"g":[4],"d":1.25}]}""");
+            Wait(() => link.Report() is { Accepted: 6 }, "the pipe to hand over readings with grades");
+            var hits = link.TakeHits();
+            Equal(hits.Count, 3);
+            Assert(hits[0] is { FromFloor: 127, ToFloor: 129, DeviationMs: -4.5 } && hits[0].Margins.SequenceEqual([3, 5]), "Two grades in one frame");
+            Assert(hits[1] is { FromFloor: 129, ToFloor: 129, DeviationMs: null } && hits[1].Margins.SequenceEqual([0]), "Too early, no timing");
+            Assert(hits[2] is { ToFloor: 130, DeviationMs: 1.25 }, "The next reading's grade");
+            Equal(link.TakeHits().Count, 0);
+            Send("""{"v":2,"mod":"0.7.3","hit":1}""");
+            Wait(() => link.ReportsHits, "the hello saying the grades come with their tiles");
+            // A new connection starts over from its own hello.
+            link.BeginConnection();
+            Assert(!link.ReportsHits, "Forgotten with the connection");
+
             // Only one listener can hold a name. A second one must say so and wait, not spin on it.
             using (var second = new NamedPipeGameSyncServer(new GameSyncLink(), name))
             {
@@ -1965,7 +2007,7 @@ internal static class GameSyncTests
                     restarted.Write(bytes, 0, bytes.Length);
                 }
                 restarted.Flush();
-                Wait(() => link.Report() is { Accepted: 5 }, "the restarted mod's reading to be taken");
+                Wait(() => link.Report() is { Accepted: 7 }, "the restarted mod's reading to be taken");
             }
             Equal(link.Report()!.Last!.PositionMs, 100d);
 

@@ -146,6 +146,33 @@ public sealed class PlaybackSession(IMonotonicClock clock)
     public int? SourceFloorOfNote(int index) => (uint)index < (uint)_noteHits.Length && _timeline?.HitFloors is { } floors
         ? floors[_noteHits[index]] : null;
 
+    /// <summary>
+    /// The source hits on the map tiles after <paramref name="afterFloor"/> up to <paramref name="toFloor"/>, latest first,
+    /// each with its prepared note, or null for a hit that is none (a hold's release, a hit before the start). Empty for a
+    /// synthetic timeline.
+    /// </summary>
+    public IReadOnlyList<(int Floor, int? Note)> HitsOnFloors(int afterFloor, int toFloor)
+    {
+        if (_timeline?.HitFloors is not { } floors || toFloor <= afterFloor) return [];
+        var hits = new List<(int Floor, int? Note)>();
+        for (var hit = floors.Count - 1; hit >= 0; hit--)
+            if (floors[hit] > afterFloor && floors[hit] <= toFloor) hits.Add((floors[hit], NoteOfHit(hit)));
+        return hits;
+    }
+
+    /// <summary>The first source hit on a map tile after <paramref name="floor"/>, with its prepared note as in <see cref="HitsOnFloors"/>.</summary>
+    public (int Floor, int? Note)? NextHitAfterFloor(int floor)
+    {
+        if (_timeline?.HitFloors is not { } floors) return null;
+        (int Floor, int? Note)? next = null;
+        for (var hit = 0; hit < floors.Count; hit++)
+            if (floors[hit] > floor && (next is null || floors[hit] < next.Value.Floor)) next = (floors[hit], NoteOfHit(hit));
+        return next;
+    }
+
+    /// <summary>The prepared note of a source hit, or null when it has none. Notes keep the hits' order.</summary>
+    private int? NoteOfHit(int hit) => Array.BinarySearch(_noteHits, hit) is var note && note >= 0 && note < Notes.Count ? note : null;
+
     public bool AutoCheckpointActive => Settings.AutoCheckpointAdvance && Settings.PlaybackSpeedPercent == 100
         && _startTile is null && !ClockFollowsGame;
     public int? ActiveCheckpoint => _timeline is { CheckpointsVerified: true } timeline

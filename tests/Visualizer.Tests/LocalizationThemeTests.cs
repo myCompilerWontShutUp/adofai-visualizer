@@ -531,9 +531,9 @@ internal static class LocalizationThemeTests
             var window = new SettingsPanel(new VisualizerSettings(), new MemorySettingsLayoutStore());
             string? asked = null;
             window.PickFolder = current => { asked = current; return @"D:\Levels"; };
-            // Two folder pickers share the label: the map folder first, the data folder right below it.
+            // Three folder pickers share the label: the map folder first, then the local map folder and the data folder.
             var pickers = FindAll<Button>(window).Where(b => Equals(b.Content, "파일")).ToList();
-            Equal(pickers.Count, 2);
+            Equal(pickers.Count, 3);
             var browse = pickers[0];
             browse.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Equal(asked, VisualizerSettings.DefaultMapRoot);
@@ -542,6 +542,11 @@ internal static class LocalizationThemeTests
             browse.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Equal(window.BuildSettings().MapRootDirectory, @"D:\Levels");
             Assert(window.IsMarkedChanged("MapRootDirectory") && window.SectionState("SectionAdvanced") == "changed", "The picked folder is a pending change");
+            // The local map folder: an empty box is the game's own folder, so the picker starts there.
+            window.PickFolder = current => { asked = current; return @"E:\Worlds"; };
+            pickers[1].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Equal(asked, VisualizerSettings.DefaultLocalMapRoot);
+            Equal(window.BuildSettings().LocalMapDirectory, @"E:\Worlds");
 
             var expanders = FindAll<Expander>(window).ToList();
             List<string> Labels(Expander expander) => FindAll<TextBlock>((DependencyObject)expander.Content).Select(t => t.Text).ToList();
@@ -555,7 +560,7 @@ internal static class LocalizationThemeTests
             Assert(At("실험적 기능") == 0 && At("실험적 기능") < At("판정선 노트 변속")
                 && At("판정선 노트 변속") < At("순서 선호도 사용") && At("순서 선호도 사용") < At("동타 구간 레인 분리")
                 && At("동타 구간 레인 분리") < At("불러오기 배속 유지") && At("불러오기 배속 유지") < At("맵 폴더")
-                && At("맵 폴더") < At("데이터 저장 폴더") && At("데이터 저장 폴더") < At("ADOFAI 프로세스 이름"),
+                && At("맵 폴더") < At("로컬 맵 폴더") && At("로컬 맵 폴더") < At("데이터 저장 폴더") && At("데이터 저장 폴더") < At("ADOFAI 프로세스 이름"),
                 "Advanced order: " + string.Join(" / ", advanced));
             // The other chord rules sit right under the chord window in the timing card.
             var timing = Labels(expanders.Single(expander => Labels(expander).Contains("동타 판정 간격 (ms↓)")));

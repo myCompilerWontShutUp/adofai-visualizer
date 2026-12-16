@@ -46,6 +46,7 @@ public sealed class NamedPipeGameSyncServer : IDisposable
         public uint ProcessId { get; } = processId;
         public string? Mod { get; set; }
         public IReadOnlyList<string>? JudgmentNames { get; set; }
+        public bool ReportsHits { get; set; }
         public GameSyncLevel? Level { get; set; }
         public double LastReadingMs { get; set; } = double.NaN;
     }
@@ -182,11 +183,13 @@ public sealed class NamedPipeGameSyncServer : IDisposable
                 {
                     client.Mod = mod;
                     client.JudgmentNames = ParseJudgmentNames(line);
+                    client.ReportsHits = ParseReportsHits(line);
                     if (_active is null) Follow(client);
                     else if (client == _active)
                     {
                         _link.SetMod(mod);
                         _link.SetJudgmentNames(client.JudgmentNames);
+                        _link.SetReportsHits(client.ReportsHits);
                     }
                 }
                 else if (ParseLevel(line) is { } level)
@@ -233,6 +236,7 @@ public sealed class NamedPipeGameSyncServer : IDisposable
         _link.BeginConnection();
         if (client.Mod is { } mod) _link.SetMod(mod);
         _link.SetJudgmentNames(client.JudgmentNames);
+        _link.SetReportsHits(client.ReportsHits);
         if (client.Level is { } level) _link.SetLevel(level);
     }
 
@@ -278,9 +282,58 @@ public sealed class NamedPipeGameSyncServer : IDisposable
             double? ease = Number(root, "ez", out var easeValue) && easeValue >= 1 && easeValue <= Visualizer.Core.Maps.HitGrading.MaximumEase
                 ? easeValue : null;
             return new GameSyncMessage((int)protocol, clock, position, state, paused, floor, speed, path, pitch, input, visual, dead,
-                noFail, judgments, restart, difficulty, ease);
+                noFail, judgments, restart, difficulty, ease, Hits(root));
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// The grades a reading carries, each with its tiles, or null for none (an older linker, or a frame without presses).
+    /// A batch that is not whole numbers where tiles and grades go is left out rather than guessed at; a timing that is
+    /// not a number only costs the timing.
+    /// </summary>
+    private static IReadOnlyList<GameHitBatch>? Hits(JsonElement root)
+    {
+        if (!root.TryGetProperty("hits", out var hits) || hits.ValueKind != JsonValueKind.Array) return null;
+        var batches = new List<GameHitBatch>();
+        foreach (var hit in hits.EnumerateArray())
+        {
+            if (hit.ValueKind != JsonValueKind.Object || !Whole(hit, "f0", out var from) || from < -1 || !Whole(hit, "f", out var to)
+                || to < 0 || !hit.TryGetProperty("g", out var grades) || grades.ValueKind != JsonValueKind.Array) continue;
+            var margins = new List<int>();
+            var whole = true;
+            foreach (var grade in grades.EnumerateArray())
+            {
+                if (grade.ValueKind == JsonValueKind.Number && grade.TryGetInt32(out var margin) && margin >= 0)
+                {
+                    margins.Add(margin);
+                    continue;
+                }
+                whole = false;
+                break;
+            }
+            if (!whole || margins.Count == 0) continue;
+            double? deviation = Number(hit, "d", out var late) && double.IsFinite(late) ? late : null;
+            batches.Add(new GameHitBatch(from, to, margins.AsReadOnly(), deviation));
+        }
+        return batches.Count > 0 ? batches.AsReadOnly() : null;
+    }
+
+    private static bool Whole(JsonElement root, string name, out int value)
+    {
+        value = 0;
+        return root.TryGetProperty(name, out var found) && found.ValueKind == JsonValueKind.Number && found.TryGetInt32(out value);
+    }
+
+    /// <summary>Whether a mod's hello says its readings carry every grade with its tile.</summary>
+    internal static bool ParseReportsHits(string line)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            return document.RootElement.ValueKind == JsonValueKind.Object && Number(document.RootElement, "hit", out var hit) && hit >= 1;
+        }
+        catch (JsonException) { return false; }
     }
 
     /// <summary>The grade names a mod's hello carries, or null when it has none (an older mod) or they are not all text.</summary>

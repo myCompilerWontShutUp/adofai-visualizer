@@ -95,7 +95,7 @@ public static class CmdCatalog
     public static IReadOnlyList<string> Groups { get; } = ["Help", "Songs", "Editing", "Song files", "Settings", "Console"];
 
     /// <summary>The words a &lt;string&gt; takes; all is the default of playlist, now the default of id and title.</summary>
-    public static IReadOnlyList<string> SongGroups { get; } = ["base", "custom", "edited", "main", "now", "link", "family", "origin", "all"];
+    public static IReadOnlyList<string> SongGroups { get; } = ["base", "custom", "local", "edited", "main", "now", "link", "family", "origin", "all"];
 
     /// <summary>The song words, with the one a bare command means marked so help can show it (user rule).</summary>
     private static string SongWords(string standsFor) =>
@@ -366,6 +366,7 @@ public static class CmdCatalog
         "link",
         "base",
         "custom",
+        "local",
         "edited",
         "main",
         "family",
@@ -408,13 +409,14 @@ public static class CmdCatalog
         "clear-next-checkpoint-key",
         "clear-settings-key",
         "map-folder",
+        "local-folder",
         "data-folder",
         "view-playlist-details"
     ];
 
     /// <summary>The settings actions do runs; editing, resync and reset have commands of their own.</summary>
     public static IReadOnlyList<string> ActionNames =>
-        ["clear-previous-checkpoint-key", "clear-next-checkpoint-key", "clear-settings-key", "map-folder", "data-folder", "view-playlist-details"];
+        ["clear-previous-checkpoint-key", "clear-next-checkpoint-key", "clear-settings-key", "map-folder", "local-folder", "data-folder", "view-playlist-details"];
 
     public static IEnumerable<CmdCommand> Visible => All.Where(command => !command.Hidden);
 

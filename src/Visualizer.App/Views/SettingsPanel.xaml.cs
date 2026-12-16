@@ -83,6 +83,7 @@ public partial class SettingsPanel : UserControl
     private readonly ComboBox _magicTiles = new() { ItemsSource = VisualizerSettings.Modes.ToArray() };
     private readonly Button _browseFolder = new() { MinWidth = 64 };
     private readonly Button _browseData = new() { MinWidth = 64 };
+    private readonly Button _browseLocal = new() { MinWidth = 64 };
     private readonly ComboBox _songSortField = new();
     private readonly ComboBox _songSortDirection = new();
     private readonly ComboBox _songGroup = new();
@@ -226,6 +227,8 @@ public partial class SettingsPanel : UserControl
         _browseFolder.Click += (_, _) => BrowseMapFolder();
         _browseData.SetResourceReference(StyleProperty, "ToolButton");
         _browseData.Click += (_, _) => BrowseDataFolder();
+        _browseLocal.SetResourceReference(StyleProperty, "ToolButton");
+        _browseLocal.Click += (_, _) => BrowseLocalFolder();
         _dataRootPath.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
         // The maximum tile count's last item, 0, is auto (user request), shown as the word.
         var tileText = new FrameworkElementFactory(typeof(TextBlock));
@@ -537,6 +540,7 @@ public partial class SettingsPanel : UserControl
         foreach (var button in new[] { _clearSettingsKey, _clearPreviousKey, _clearNextKey }) button.Content = T("Clear");
         _browseFolder.Content = T("Browse");
         _browseData.Content = T("Browse");
+        _browseLocal.Content = T("Browse");
         UpdateStates();
         UpdateDataRootPath();
         UpdateAdvancedLanguage();
@@ -630,6 +634,14 @@ public partial class SettingsPanel : UserControl
     {
         var box = _textFields[nameof(VisualizerSettings.DataRootDirectory)];
         var start = box.Text.Trim() is { Length: > 0 } own ? own : _dataRoot;
+        if (PickFolder(start) is { Length: > 0 } folder) box.Text = folder;
+    }
+
+    /// <summary>Picks the game's level folder. An empty box means the game's own, so the picker starts there.</summary>
+    private void BrowseLocalFolder()
+    {
+        var box = _textFields[nameof(VisualizerSettings.LocalMapDirectory)];
+        var start = box.Text.Trim() is { Length: > 0 } own ? own : VisualizerSettings.DefaultLocalMapRoot;
         if (PickFolder(start) is { Length: > 0 } folder) box.Text = folder;
     }
 

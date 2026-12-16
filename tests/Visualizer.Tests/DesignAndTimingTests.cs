@@ -248,6 +248,54 @@ internal static class DesignAndTimingTests
             Equal(judge.RecentPresses[2].GameGrade, (HitGrade?)HitGrade.XPerfect);
             Equal(judge.TakeGameGrades([HitGrade.XPerfect], 300 + 500, 400, Expected), 0);
 
+            // A linker that sends every grade with its tile (user report: marks in odd places, moving once drawn): the
+            // game's grades are the marks, each on the note of the tile the game graded, drawn once and never paired with
+            // this app's presses. Floor 4 is a hold's release (a hit, no note) and floor 5 no hit at all (a midspin).
+            var hitClock = new Clock();
+            var hitSession = new PlaybackSession(hitClock);
+            hitSession.LoadParsedTimeline(new ParsedTimeline([0, 150, 300, 450, 600, 750], hitFloors: [1, 2, 3, 4, 6, 7],
+                hitKinds: [HitKind.Tap, HitKind.Tap, HitKind.HoldStart, HitKind.HoldEnd, HitKind.Tap, HitKind.Tap],
+                hitTempos: [400, 400, 400, 400, 400, 400]), settings);
+            hitSession.Toggle();
+            var hitJudge = new NotePressJudge { GameMarks = true };
+            hitSession.Presses = hitJudge;
+            hitSession.Start();
+            Equal(hitSession.Notes.Count, 5);
+            hitClock.NowMs = 10;
+            Assert(hitJudge.Press(hitSession, hitSession.Notes[0].Tile, 150) is 0, "This app's own press still takes its note");
+            Equal(hitJudge.RecentPresses.Count, 0);
+            Equal(hitJudge.TakeGameHits(hitSession, 0, 1, [HitGrade.PerfectPlus], 8.5, 1), 1);
+            var first = hitJudge.RecentPresses[0];
+            Assert(first is { Note: 0, GameGrade: HitGrade.PerfectPlus, DeviationMs: 8.5 }, "The game's grade and timing: " + first);
+            // Too early comes before the next tile is taken: marked on that tile's note, which is left to be pressed.
+            Equal(hitJudge.TakeGameHits(hitSession, 1, 1, [HitGrade.TooEarly], null, 1), 1);
+            Assert(hitJudge.RecentPresses[^1] is { Note: 1, GameGrade: HitGrade.TooEarly }, "Too early on the next note");
+            Assert(!hitJudge.IsPressed(hitSession.Notes, 1), "Too early takes no note");
+            // Two tiles in one game frame: the last grade is the tile the player stands on, the one before the tile before.
+            // Without their timing they are drawn in the middle of their own zones.
+            hitClock.NowMs = 300;
+            Equal(hitJudge.TakeGameHits(hitSession, 1, 3, [HitGrade.EarlyPerfect, HitGrade.VeryLate], null, 1), 2);
+            Assert(hitJudge.RecentPresses[^2] is { Note: 1, GameGrade: HitGrade.EarlyPerfect }, "The tile before: " + hitJudge.RecentPresses[^2]);
+            Assert(hitJudge.RecentPresses[^1] is { Note: 2, GameGrade: HitGrade.VeryLate }, "The tile now: " + hitJudge.RecentPresses[^1]);
+            Equal(hitSession.HitWindowsOf(1, 1)!.Grade(hitJudge.RecentPresses[^2].DeviationMs), HitGrade.EarlyPerfect);
+            Equal(hitSession.HitWindowsOf(2, 1)!.Grade(hitJudge.RecentPresses[^1].DeviationMs), HitGrade.VeryLate);
+            Assert(hitJudge.IsPressed(hitSession.Notes, 1) && hitJudge.IsPressed(hitSession.Notes, 2), "The game's tiles are pressed");
+            // A hold's release is graded on a hit that is no note: nothing is marked, and the next note is not taken for it.
+            Equal(hitJudge.TakeGameHits(hitSession, 3, 4, [HitGrade.XPerfect], 2, 1), 0);
+            // A tile skipped over (no hit there) costs nothing: the grade goes to the hit the player landed on.
+            hitClock.NowMs = 600;
+            Equal(hitJudge.TakeGameHits(hitSession, 4, 6, [HitGrade.LatePerfect], 31, 1), 1);
+            Assert(hitJudge.RecentPresses[^1] is { Note: 3, GameGrade: HitGrade.LatePerfect, DeviationMs: 31 }, "The landing tile: " + hitJudge.RecentPresses[^1]);
+            // The same note is never graded twice, and what is no press grade (a miss) marks nothing.
+            Equal(hitJudge.TakeGameHits(hitSession, 4, 6, [HitGrade.LatePerfect], 31, 1), 0);
+            Equal(hitJudge.TakeGameHits(hitSession, 6, 7, [null, HitGrade.XPerfect], -1, 1), 1);
+            Assert(hitJudge.RecentPresses[^1] is { Note: 4, GameGrade: HitGrade.XPerfect, DeviationMs: -1 }, "The last note");
+            // A mark once drawn stays as it was.
+            Assert(ReferenceEquals(hitJudge.RecentPresses[0], first), "The first mark never moved");
+            // A grade without its timing sits in its own zone, whatever the grade.
+            var typical = HitGrading.Windows(400, 1, 1);
+            foreach (var grade in Enum.GetValues<HitGrade>()) Equal(typical.Grade(typical.Typical(grade)), grade);
+
             // Drawn: on a fast tile the green ends where perfect really ends (25 of 65 ms), not at half the bar as the game
             // paints it, so 30 ms late lands in yellow. Bar 280 px wide in a 400 px field: centre 200, 140 px a side.
             var barClock = new Clock();

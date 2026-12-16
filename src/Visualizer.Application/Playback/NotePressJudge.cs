@@ -17,6 +17,8 @@ public sealed class NotePressJudge
 {
     private IReadOnlyList<VisualizerNote>? _notes;
     private bool[] _pressed = [];
+    /// <summary>Notes the game already gave a counted grade, as the linker reported it; each is marked once.</summary>
+    private bool[] _gameGraded = [];
     private bool[] _releasedEarly = [];
     private double _longestHoldMs;
     private int _missCursor;
@@ -72,6 +74,71 @@ public sealed class NotePressJudge
         if (given > 0) Version++;
         return given;
     }
+
+    /// <summary>
+    /// Whether the timing bar shows the game's grades as the linker reports them tile by tile (<see cref="TakeGameHits"/>).
+    /// A press of this app's own then only marks its note pressed: its own timing is an estimate, and pairing it with the
+    /// game's grade afterwards put marks in odd places and moved them once drawn (user report).
+    /// </summary>
+    public bool GameMarks { get; set; }
+
+    /// <summary>
+    /// Marks what the game graded in one of its frames, as the linker reports it with its tiles (user request): nothing is
+    /// paired with this app's presses, so a mark is where the game put it from the start and never moves.
+    /// <paramref name="grades"/> are the frame's grades in the order given, null for what is no press grade (a miss, an
+    /// overload, auto). A counted grade moves the player one hit on (scrPlanet.SwitchChosen), so the last of them is the hit
+    /// on <paramref name="toFloor"/>, the one before it the hit before, and so on; a hit that is no note (a hold's release)
+    /// takes its grade and shows nothing. Too early and too late come before the next hit is taken, so they go on that
+    /// hit's note at the bar's ends and leave it to be pressed. <paramref name="deviationMs"/> is the game's timing of the
+    /// newest counted press; a grade without one is drawn in the middle of its zone. Returns how many marks were added.
+    /// </summary>
+    public int TakeGameHits(PlaybackSession session, int fromFloor, int toFloor, IReadOnlyList<HitGrade?> grades,
+        double? deviationMs, int fallbackDifficulty)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(grades);
+        var notes = Sync(session);
+        if (notes.Count == 0 || grades.Count == 0) return 0;
+        var now = session.TimelineTimeMs - session.Offsets.TotalMs;
+        var counted = Enumerable.Range(0, grades.Count).Where(i => grades[i] is { } grade && IsCounted(grade)).ToList();
+        var hits = session.HitsOnFloors(fromFloor, toFloor);
+        var hitOf = new Dictionary<int, (int Floor, int? Note)>();
+        for (var k = 0; k < counted.Count && k < hits.Count; k++) hitOf[counted[^(k + 1)]] = hits[k];
+        var added = 0;
+        var standing = fromFloor;
+        for (var i = 0; i < grades.Count; i++)
+        {
+            if (grades[i] is not { } grade) continue;
+            if (IsCounted(grade))
+            {
+                if (!hitOf.TryGetValue(i, out var hit)) continue;
+                standing = hit.Floor;
+                if (hit.Note is not int note || _gameGraded[note]) continue;
+                _gameGraded[note] = true;
+                _pressed[note] = true;
+                var windows = WindowsOf(note);
+                Add(new PressMark(now, i == counted[^1] && deviationMs is double late && double.IsFinite(late) ? late : windows.Typical(grade),
+                    note, grade));
+            }
+            else if (session.NextHitAfterFloor(standing) is { Note: int next })
+                Add(new PressMark(now, WindowsOf(next).Typical(grade), next, grade));
+        }
+        if (added > 0) Version++;
+        return added;
+
+        HitWindows WindowsOf(int note) => session.HitWindowsOf(note, fallbackDifficulty)
+            ?? HitGrading.Fallback(session.GameDifficulty ?? fallbackDifficulty, session.JudgmentEase);
+
+        void Add(PressMark mark)
+        {
+            if (_recent.Count == RecentPressCount) _recent.RemoveAt(0);
+            _recent.Add(mark);
+            added++;
+        }
+    }
+
+    /// <summary>The grades that take a tile: the game moves on only for these (HitMarginHelper.IsCounted).</summary>
+    private static bool IsCounted(HitGrade grade) => grade is > HitGrade.TooEarly and < HitGrade.TooLate;
 
     /// <summary>Changes whenever a mark is added or cleared, so renderers can skip static frames.</summary>
     public int Version { get; private set; }
@@ -147,10 +214,14 @@ public sealed class NotePressJudge
             // The press calibration averages how late (or early) the first presses of a play are.
             session.AddCalibrationSample(deviation);
         }
-        // Too early is drawn as well, at the bar's early end as the game shows it.
-        if (_recent.Count == RecentPressCount) _recent.RemoveAt(0);
-        _recent.Add(new PressMark(target, deviation, index));
-        Version++;
+        // Too early is drawn as well, at the bar's early end as the game shows it. The game's own grades take the bar
+        // instead while the linker reports them.
+        if (!GameMarks)
+        {
+            if (_recent.Count == RecentPressCount) _recent.RemoveAt(0);
+            _recent.Add(new PressMark(target, deviation, index));
+        }
+        if (taken || !GameMarks) Version++;
         return taken ? index : null;
     }
 
@@ -246,6 +317,7 @@ public sealed class NotePressJudge
         {
             changed |= _pressed[i] || _releasedEarly[i];
             _pressed[i] = false;
+            _gameGraded[i] = false;
             _releasedEarly[i] = false;
         }
         if (changed) Version++;
@@ -294,6 +366,7 @@ public sealed class NotePressJudge
         {
             _notes = notes;
             _pressed = new bool[notes.Count];
+            _gameGraded = new bool[notes.Count];
             _releasedEarly = new bool[notes.Count];
             _longestHoldMs = notes.Max(note => note.HoldEndMs - note.HitTimeMs) ?? 0;
             _recent.Clear();

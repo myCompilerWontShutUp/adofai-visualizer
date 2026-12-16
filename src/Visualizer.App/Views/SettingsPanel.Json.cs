@@ -35,7 +35,7 @@ public partial class SettingsPanel
 
     /// <summary>
     /// Collapsed card: the experimental switch on top, then judgment line slowdown, tile preference,
-    /// chord section lanes and the speed kept on load, then map folder (with the folder picker), data folder, process name,
+    /// chord section lanes and the speed kept on load, then map folder (with the folder picker), local map folder, data folder, process name,
     /// and the JSON buttons.
     /// </summary>
     private void AddAdvanced()
@@ -50,6 +50,9 @@ public partial class SettingsPanel
         AddField("Tiles from the next gap", _nextInterval, nameof(VisualizerSettings.NextIntervalTiles), "NextIntervalHelp");
         AddField("Map folder", WithTrailing(NewTextBox(nameof(VisualizerSettings.MapRootDirectory)), _browseFolder),
             nameof(VisualizerSettings.MapRootDirectory), "MapFolderHelp");
+        // The game's own level folder; an empty box is the game's folder in Documents.
+        AddField("Local map folder", WithTrailing(WithPlaceholder(NewTextBox(nameof(VisualizerSettings.LocalMapDirectory)), "LocalFolderAuto"), _browseLocal),
+            nameof(VisualizerSettings.LocalMapDirectory), "LocalFolderHelp");
         // Settings and the map cache live here. An empty box keeps the default store; the line below always shows the real one.
         AddField("Data folder", WithTrailing(WithPlaceholder(NewTextBox(nameof(VisualizerSettings.DataRootDirectory)), "DataFolderAuto"), _browseData),
             nameof(VisualizerSettings.DataRootDirectory), "DataFolderHelp");
@@ -164,7 +167,10 @@ public partial class SettingsPanel
         if (!Ask(T("ResetTitle"), T("ResetMessage"), T("Confirm"), risky: true)) return;
         // This PC's folders stay; everything else goes back to its default (user rule).
         var form = TryReadForm() ?? _current;
-        LoadForm(new VisualizerSettings { MapRootDirectory = form.MapRootDirectory, DataRootDirectory = form.DataRootDirectory });
+        LoadForm(new VisualizerSettings
+        {
+            MapRootDirectory = form.MapRootDirectory, LocalMapDirectory = form.LocalMapDirectory, DataRootDirectory = form.DataRootDirectory
+        });
         SetJsonStatus(T("ResetLoaded"), error: false);
     }
 

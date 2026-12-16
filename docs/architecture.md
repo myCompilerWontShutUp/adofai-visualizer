@@ -6,7 +6,7 @@
 
 `ReadOnlyDirectoryMapSource`가 `IReadOnlyMapDirectory`(파일 목록)·`IReadOnlyMapSource`(원문)를 구현하며, 상대 파일 목록과 원문 문자열만 돌려주고 쓰기 가능한 스트림·저장 메서드가 없습니다. 절대 경로, 루트 밖 상대 경로, 다른 확장자, 대체 데이터 스트림, reparse point는 거부합니다. 스캔 중 접근 불가·링크는 경고, 파일 읽기 오류는 그 항목의 Error입니다. 경로 검사는 실수 방지용이며 검사와 읽기 사이의 변경까지 막는 샌드박스는 아닙니다.
 
-동기화는 스팀 폴더(읽기 전용)를 앱 저장소의 `maps/custom`으로 `.adofai`만 복사한 뒤 `maps/{base,custom,edited}`를 파싱합니다([맵 저장 구조](map-storage-plan.md)).
+동기화는 스팀 폴더와 로컬 맵 폴더(둘 다 읽기 전용)를 앱 저장소의 `maps/custom`·`maps/local`로 `.adofai`만 복사한 뒤 `maps/{base,custom,local,edited}`를 파싱합니다([맵 저장 구조](map-storage-plan.md)).
 
 ## 앱 저장소
 

@@ -413,6 +413,7 @@ public partial class SettingsPanel
             Language = SelectedLanguage,
             Theme = _theme,
             MapRootDirectory = Text(nameof(VisualizerSettings.MapRootDirectory)),
+            LocalMapDirectory = Text(nameof(VisualizerSettings.LocalMapDirectory)).Trim(),
             DataRootDirectory = Text(nameof(VisualizerSettings.DataRootDirectory)).Trim(),
             SongGroup = Enum.GetName((SongGroupField)Math.Clamp(_songGroup.SelectedIndex, 0, Enum.GetValues<SongGroupField>().Length - 1))!,
             SongSortKey = Enum.GetName((SongSortField)Math.Clamp(_songSortField.SelectedIndex, 0, Enum.GetValues<SongSortField>().Length - 1))!,

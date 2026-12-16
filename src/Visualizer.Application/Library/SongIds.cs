@@ -2,7 +2,7 @@ namespace Visualizer.Application.Library;
 
 /// <summary>
 /// The short ids the console shows: eight characters whose first is the digit of the folder the song is in (0 base, 1 custom,
-/// 2 edited) and whose other seven are lower-case letters and digits with at least one letter, so ids repeat less and never
+/// 2 edited, 3 local) and whose other seven are lower-case letters and digits with at least one letter, so ids repeat less and never
 /// read as a number. They are only a handle for typing; the app itself keeps identifying songs by their path hash, so a song
 /// keeps its id as long as it stays where it is. An id of the old all-digit form no longer matches, so it is replaced the
 /// first time round.
@@ -44,7 +44,7 @@ public static class SongIds
 
     /// <summary>Whether a word could be an id: eight letters and digits after a folder digit, in any letter case.</summary>
     public static bool LooksLikeId(string? word) =>
-        word is { Length: Length } && word[0] is >= '0' and <= '2' && word.All(char.IsAsciiLetterOrDigit);
+        word is { Length: Length } && word[0] is >= '0' and <= '3' && word.All(char.IsAsciiLetterOrDigit);
 
     private static string Tail(Random dice)
     {

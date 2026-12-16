@@ -166,7 +166,7 @@ public partial class MainWindow
         {
             var problems = new List<string>();
             if (string.IsNullOrWhiteSpace(mapRoot) || !Directory.Exists(mapRoot)) problems.Add(T("ScanNoMapFolder", mapRoot));
-            var roots = new[] { ("base", maps.BaseRoot), ("custom", maps.CustomRoot), ("edited", maps.EditedRoot) };
+            var roots = new[] { ("base", maps.BaseRoot), ("custom", maps.CustomRoot), ("local", maps.LocalRoot), ("edited", maps.EditedRoot) };
             var levels = new List<(string Kind, string Root, string Path)>();
             foreach (var (kind, root) in roots)
             {
