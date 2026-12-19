@@ -150,7 +150,7 @@ namespace AdofaiVisualizerSync
         private Member? _marginTrackers;
         private Member? _marginCounts;
         private int[]? _lastJudgments;
-        private Member? _playerOne;
+        private Member? _players;
         private Member? _playerFloor;
         private Member? _playerTracker;
         private Member? _floorNumber;
@@ -246,11 +246,12 @@ namespace AdofaiVisualizerSync
                 _marginTrackers = _mistakesManager == null ? null : Member.Of(_mistakesManager.ValueType, "marginTrackers");
                 _marginCounts = Member.Of(game.GetType("scrMarginTracker"), "hitMarginsCount");
                 // Each grade with its tile, so the visualizer marks the note the game graded rather than pairing counts with
-                // its own presses: the first player (scrController.playerOne), the tile it stands on (currFloor.seqID), its
+                // its own presses: the first player (the stored manager's players[0], which is what scrController.playerOne
+                // gives, without its getter going looking for a manager), the tile it stands on (currFloor.seqID), its
                 // grade list in the order given (scrMarginTracker.hitMargins: Reset makes a new one, RevertToLastCheckpoint
                 // cuts it back) and when the last tile was due and pressed (lastHit, actualLastHit).
                 var player = game.GetType("scrPlayer");
-                _playerOne = Member.Of(controller, "playerOne");
+                _players = Member.Of(players, "players");
                 _playerFloor = Member.Of(player, "currFloor");
                 _playerTracker = Member.Of(player, "marginTracker");
                 _floorNumber = Member.Of(game.GetType("scrFloor"), "seqID");
@@ -331,7 +332,7 @@ namespace AdofaiVisualizerSync
                     : OptionalObject(_noFailOption, null) is bool option ? (option ? 1 : 0) : -1;
                 sample.Judgments = Judgments();
                 // Only refines the judgment bar, so it never costs the sample either.
-                try { sample.Hits = Hits(controller); }
+                try { sample.Hits = Hits(); }
                 catch (Exception) { _hitList = null; }
                 sample.Valid = true;
                 return Recovered(sample);
@@ -367,9 +368,10 @@ namespace AdofaiVisualizerSync
         /// (a restart, a checkpoint) is taken as it stands without reporting anything: those grades belong to a run that
         /// is over, or were reported when they were given.
         /// </summary>
-        private HitBatch? Hits(object controller)
+        private HitBatch? Hits()
         {
-            var player = Alive(OptionalObject(_playerOne, controller));
+            var manager = Alive(OptionalObject(_playerManagerInstance, null));
+            var player = OptionalObject(_players, manager) is IList all && all.Count > 0 ? Alive(all[0]) : null;
             var list = OptionalObject(_hitMargins, Alive(OptionalObject(_playerTracker, player))) as IList;
             var floor = OptionalObject(_floorNumber, Alive(OptionalObject(_playerFloor, player))) is int number ? number : -1;
             if (list == null || floor < 0)

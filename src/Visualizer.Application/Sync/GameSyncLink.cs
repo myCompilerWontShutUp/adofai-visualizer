@@ -320,7 +320,8 @@ public sealed class GameSyncLink
     /// </summary>
     private static string ModLine(string? modVersion, string? appVersion) => modVersion is null
         ? T("ModOld")
-        : appVersion is not null && !appVersion.StartsWith(modVersion, StringComparison.Ordinal)
+        // Whole numbers: by its first characters a 1.1.1 linker would pass for 1.1.10's.
+        : appVersion is not null && !string.Equals(appVersion, modVersion, StringComparison.Ordinal)
             ? T("ModMismatch", modVersion, appVersion)
             : T("ModLine", modVersion);
 

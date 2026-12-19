@@ -412,5 +412,17 @@
                 <TranslateTransform x:Name="SettingsSlide" X="10000" />
             </Border.RenderTransform>
         </Border>
+        <!-- The app starts by waiting for the game (user request): it covers the window until the linker connects, and the
+             button runs the app without the link, as it ran before. -->
+        <Grid x:Name="ConnectCover" Visibility="Collapsed" Background="{DynamicResource DialogBackdropBrush}" Panel.ZIndex="3">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="340" Margin="24,0">
+                <TextBlock x:Name="ConnectTitle" Text="{Binding Text[ConnectingTitle]}" FontSize="17" FontWeight="SemiBold"
+                           TextAlignment="Center" Foreground="{DynamicResource TextBrush}" />
+                <TextBlock Text="{Binding Text[ConnectingHint]}" Margin="0,10,0,0" FontSize="12" TextAlignment="Center"
+                           TextWrapping="Wrap" Foreground="{DynamicResource MutedTextBrush}" />
+                <Button x:Name="RunWithoutLinkButton" Style="{StaticResource ToolButton}" Margin="0,22,0,0" Padding="14,0"
+                        HorizontalAlignment="Center" Content="{Binding Text[RunWithoutLink]}" Click="RunWithoutLinkClick" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

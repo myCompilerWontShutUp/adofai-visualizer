@@ -175,27 +175,91 @@ public partial class MainWindow : Window, ICmdHost
         }
         HookSongBox();
         PrepareSettings();
-        // The link is open while the app runs (user request): link start is only for after link stop. Once, so a second
-        // Loaded never opens again a link the user closed.
-        if (OpenLinkOnStart && !_linkOpenedOnLoad)
+        // The app starts linked to the game (user request): the link opens here, once, so a second Loaded never opens again a
+        // link the user closed, and the window waits for the game below.
+        var linking = OpenLinkOnStart && !_linkOpenedOnLoad;
+        if (linking)
         {
             _linkOpenedOnLoad = true;
             OpenGameSync();
         }
         // Tests never read or write the app store (user rule), even with this window shown.
-        if (!UseAppStore) return;
-        try
+        if (UseAppStore)
         {
-            _cache ??= new WorkspaceMapCache(Storage);
-            await _model.RefreshLibraryAsync(_cache);
-            // Earlier versions synced the bundled example into the cache; remove those entries from the app cache.
-            var cached = await _cache.ReadAsync();
-            if (cached.Any(_model.IsExampleEntry))
-                await _cache.ReplaceAsync(cached.Where(entry => !_model.IsExampleEntry(entry)).ToArray());
-            // What the update brought comes first, before the last song is offered (user rule).
-            ShowUpdateNotes();
-            OfferLastSong();
+            try
+            {
+                _cache ??= new WorkspaceMapCache(Storage);
+                await _model.RefreshLibraryAsync(_cache);
+                // Earlier versions synced the bundled example into the cache; remove those entries from the app cache.
+                var cached = await _cache.ReadAsync();
+                if (cached.Any(_model.IsExampleEntry))
+                    await _cache.ReplaceAsync(cached.Where(entry => !_model.IsExampleEntry(entry)).ToArray());
+                // What the update brought comes first (user rule).
+                ShowUpdateNotes();
+            }
+            catch (Exception error) when (IsExpectedError(error)) { _model.SetMessage(_model.Text.Format("CacheReadFailed", error.Message)); }
         }
+        // Linked, the game picks the song, so the last one is offered only to an app run without the link (user decision).
+        if (linking) ShowConnecting();
+        else OfferLastSongSafely();
+    }
+
+    /// <summary>Whether the window still waits for the game it started linked to (user request).</summary>
+    private bool _waitingForGame;
+
+    /// <summary>
+    /// Covers the window until the linker connects (user request). Once a frame <see cref="ConnectingFrame"/> looks: a game
+    /// connected turns link auto on, so the song it opens is loaded and followed; the button runs the app without the link.
+    /// </summary>
+    private void ShowConnecting()
+    {
+        _waitingForGame = true;
+        ConnectCover.Visibility = Visibility.Visible;
+        RunWithoutLinkButton.Focus();
+    }
+
+    /// <summary>
+    /// One frame of the wait. The link closed from the console (link stop) is the same as the button: the app runs without
+    /// it. A game connected is what the app was started for, and the link is used as link auto uses it (user decision).
+    /// </summary>
+    private void ConnectingFrame()
+    {
+        if (!_waitingForGame) return;
+        if (_syncServer is not { Listening: true })
+        {
+            EndConnecting();
+            // Not from inside the frame: the offer is a dialog of its own.
+            Dispatcher.InvokeAsync(OfferLastSongSafely);
+            return;
+        }
+        if (!_syncServer.Connected) return;
+        EndConnecting();
+        ((ICmdHost)this).GameSyncAuto(true);
+        _model.SetMessage(_model.Text["GameConnected"]);
+    }
+
+    private void RunWithoutLinkClick(object sender, RoutedEventArgs e) => RunWithoutLink();
+
+    /// <summary>The app as it ran before the link opened with it: the link closed, and the last song offered.</summary>
+    private void RunWithoutLink()
+    {
+        if (!_waitingForGame) return;
+        EndConnecting();
+        StopGameSync();
+        OfferLastSongSafely();
+    }
+
+    private void EndConnecting()
+    {
+        _waitingForGame = false;
+        ConnectCover.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>The last song offered as the app starts; a list that could not be read only costs the offer.</summary>
+    private void OfferLastSongSafely()
+    {
+        if (!UseAppStore) return;
+        try { OfferLastSong(); }
         catch (Exception error) when (IsExpectedError(error)) { _model.SetMessage(_model.Text.Format("CacheReadFailed", error.Message)); }
     }
 

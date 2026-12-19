@@ -806,6 +806,16 @@ internal static class GameSyncTests
             Equal(MainWindow.SongFor(game, [edit, original, other], OriginalOf)?.Id, "a");
             Equal(MainWindow.SongFor(game, [edit, other], OriginalOf)?.Id, "e");
             Equal(MainWindow.SongFor(game, [other], OriginalOf), null);
+            // The game's own tile times decide over its path: a level folder can hold another map under the name the game
+            // reports (the user's Worlds folder: a one-tile hub main.adofai beside the chart in level.adofai). The path alone
+            // still names a song when no song's tiles agree, so an old copy is loaded and link can say to sync.
+            Visualizer.Application.Cache.MapCacheEntry Timed(string id, string path, double[] times, int[] floors) => new(id, @"C:\maps",
+                path, id, Visualizer.Application.Maps.MapParseStatus.Supported, new ParsedTimeline(times, hitFloors: floors), Array.Empty<string>(), "", "test");
+            var hub = Timed("h", @"HELLO (BPM) 2026\main.adofai", [0], [1]);
+            var chart = Timed("c", @"HELLO (BPM) 2026\level.adofai", [0, 500, 1000], [1, 2, 3]);
+            var worlds = new GameSyncLevel(@"C:\Users\me\Documents\A Dance of Fire and Ice\Worlds\HELLO (BPM) 2026\main.adofai", [0, 100, 600, 1100]);
+            Equal(MainWindow.SongFor(worlds, [hub, chart], OriginalOf)?.Id, "c");
+            Equal(MainWindow.SongFor(worlds, [hub], OriginalOf)?.Id, "h");
 
             // The real window on a pipe of its own, driven by its own frames as the app is.
             var name = "adofai-visualizer-sync-test-" + Guid.NewGuid().ToString("N");
@@ -1167,8 +1177,9 @@ internal static class GameSyncTests
             // Two copies of it: the one under the game's file name.
             var named = Song("n", @"Other\He He He.adofai", mine.Timeline!);
             Equal(MainWindow.SongFor(level, [mine, named], OriginalOf)?.Id, "n");
-            // The path still comes first.
-            Equal(MainWindow.SongFor(level with { Path = @"C:\Steam\999\main.adofai" }, [mine, other], OriginalOf)?.Id, "o");
+            // The path comes first when its tiles agree; a path whose map the game does not play there gives way to the tiles.
+            Equal(MainWindow.SongFor(level with { Path = @"C:\Worlds\He_He_He\main.adofai" }, [named, mine], OriginalOf)?.Id, "m");
+            Equal(MainWindow.SongFor(level with { Path = @"C:\Steam\999\main.adofai" }, [mine, other], OriginalOf)?.Id, "m");
 
             // The window, as link auto runs each frame: the map is loaded, then followed, and link tiles has nothing to warn.
             var oldClock = MainWindow.PlaybackClock;
@@ -1838,22 +1849,70 @@ internal static class GameSyncTests
             using (var after = new NamedPipeClientStream(".", name, PipeDirection.Out))
                 Throws<TimeoutException>(() => after.Connect(500));
 
-            // The app opens the link as it starts (user request): no link start, and link stop still shuts it.
+            // The app starts linked (user request): the link opens as it loads and the window waits for the game, then link
+            // auto is on; link stop still shuts it.
             MainWindow.OpenLinkOnStart = true;
+            bool Frames(Func<bool> until)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                while (watch.ElapsedMilliseconds < 5000)
+                {
+                    Pump();
+                    if (until()) return true;
+                    Thread.Sleep(10);
+                }
+                return false;
+            }
             var started = EnglishWindow();
+            var waiting = EnglishWindow();
+            var stopped = EnglishWindow();
+            // Each window closes once: the next one takes the pipe name only after the last let it go.
+            var shut = new HashSet<MainWindow>();
+            void Shut(MainWindow each)
+            {
+                if (shut.Add(each)) each.Close();
+            }
             try
             {
                 started.Show();
+                Pump();
                 var opened = (ICmdHost)started;
+                var cover = (System.Windows.FrameworkElement)started.FindName("ConnectCover");
                 Assert(opened.GameSync(false, false, false)[0].StartsWith("Listening", StringComparison.Ordinal), "Open once loaded");
+                Assert(cover.IsVisible, "It waits for the game");
+                Assert(opened.GameSync(false, false, false).Any(line => line.StartsWith("Auto     off", StringComparison.Ordinal)), "Nothing followed yet");
                 using (var game = new NamedPipeClientStream(".", name, PipeDirection.Out))
+                {
                     game.Connect(5000);
+                    Assert(Frames(() => !cover.IsVisible), "The game connecting ends the wait");
+                }
+                Assert(opened.GameSync(false, false, false).Any(line => line.StartsWith("Auto     on", StringComparison.Ordinal)),
+                    "link auto is on: " + string.Join(" | ", opened.GameSync(false, false, false)));
                 Assert(opened.GameSync(false, true, false)[0].Contains("Not listening", StringComparison.Ordinal), "link stop shuts it");
                 Assert(opened.GameSync(true, false, false)[0].StartsWith("Listening", StringComparison.Ordinal), "link start opens it again");
+                Shut(started);
+
+                // Run without the link: the window as it was before, the link shut and nothing followed.
+                waiting.Show();
+                Pump();
+                var button = (System.Windows.Controls.Button)waiting.FindName("RunWithoutLinkButton");
+                Assert(((System.Windows.FrameworkElement)waiting.FindName("ConnectCover")).IsVisible, "The next start waits again");
+                button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Assert(!((System.Windows.FrameworkElement)waiting.FindName("ConnectCover")).IsVisible, "The button ends the wait");
+                var without = ((ICmdHost)waiting).GameSync(false, false, false);
+                Assert(without[0].Contains("Not listening", StringComparison.Ordinal) && without.Any(line => line.StartsWith("Auto     off", StringComparison.Ordinal)),
+                    "Run without the link: " + string.Join(" | ", without));
+                Shut(waiting);
+
+                // link stop typed while it waits is the same as the button.
+                stopped.Show();
+                Pump();
+                ((ICmdHost)stopped).GameSync(false, true, false);
+                Assert(Frames(() => !((System.Windows.FrameworkElement)stopped.FindName("ConnectCover")).IsVisible), "link stop ends the wait");
             }
             finally
             {
-                started.Close();
+                foreach (var each in new[] { started, waiting, stopped }) Shut(each);
                 MainWindow.OpenLinkOnStart = false;
                 MainWindow.GameSyncPipeName = NamedPipeGameSyncServer.PipeName;
             }

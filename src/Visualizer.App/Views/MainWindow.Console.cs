@@ -103,6 +103,9 @@ public partial class MainWindow
     /// </summary>
     private void FollowGameSync()
     {
+        // First, so a game that just connected is followed from this frame.
+        try { ConnectingFrame(); }
+        catch (Exception error) when (IsExpectedError(error)) { }
         // This runs inside the frame loop, so whatever the game sent may cost following but never the frame.
         try { FollowGameSyncFrame(); }
         catch (Exception error) when (IsExpectedError(error))
@@ -455,7 +458,10 @@ public partial class MainWindow
     /// folder and file names than the copy in the list, has no path in common with it (user report: a map put in by hand
     /// was never loaded by link auto); the tile times the game worked out are that map's own schedule, so the song whose
     /// hits line up with them is the one (<see cref="GameTileCheck.LinesUp"/>). An original comes before an edit, and one
-    /// with the game's file name before the rest. Public for tests.
+    /// with the game's file name before the rest. A song with the game's path comes first only when its tiles agree too:
+    /// a level folder can hold another map under the name the game reports (a one-tile hub main.adofai beside the chart in
+    /// level.adofai, in the user's Worlds folder). With no song lining up, the path alone names it, so an old copy is still
+    /// loaded and link can say to sync. Public for tests.
     /// </summary>
     public static MapCacheEntry? SongFor(GameSyncLevel level, IEnumerable<MapCacheEntry> songs, Func<MapCacheEntry, string?> originalOf)
     {
@@ -463,7 +469,8 @@ public partial class MainWindow
         ArgumentNullException.ThrowIfNull(songs);
         ArgumentNullException.ThrowIfNull(originalOf);
         var listed = songs as IReadOnlyCollection<MapCacheEntry> ?? songs.ToArray();
-        if (SongFor(level.Path, listed, originalOf) is { } byPath) return byPath;
+        var byPath = SongFor(level.Path, listed, originalOf);
+        if (byPath?.Timeline is { } own && GameTileCheck.LinesUp(level.TimesMs, own)) return byPath;
         var name = Path.GetFileName(level.Path.Replace('/', '\\'));
         MapCacheEntry? original = null, edit = null;
         foreach (var song in listed)
@@ -473,7 +480,7 @@ public partial class MainWindow
             if (string.Equals(Path.GetFileName(song.RelativePath), name, StringComparison.OrdinalIgnoreCase)) return song;
             original ??= song;
         }
-        return original ?? edit;
+        return original ?? edit ?? byPath;
     }
 
     /// <summary>
@@ -483,22 +490,30 @@ public partial class MainWindow
     /// </summary>
     private bool GamePlays(string gamePath, MapCacheEntry entry) => GamePlays(gamePath, entry.RelativePath, OriginalPathOf(entry));
 
-    /// <summary>The level and song timeline last compared by their tiles, so link auto's check each frame compares them once.</summary>
-    private (GameSyncLevel Level, ParsedTimeline Timeline, bool Same)? _tilesCompared;
+    /// <summary>The level the tile compares below are for, and what each song timeline gave, so each is compared once.</summary>
+    private GameSyncLevel? _tilesLevel;
+    private readonly Dictionary<ParsedTimeline, bool> _tilesSame = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>
-    /// Whether the game's level is this song, by its path or, for a map the game opened under other names, by its tile
-    /// times (see <see cref="SongFor(GameSyncLevel, IEnumerable{MapCacheEntry}, Func{MapCacheEntry, string?})"/>).
-    /// </summary>
-    private bool GamePlays(GameSyncLevel level, MapCacheEntry entry)
+    /// <summary>Whether this song's hits are the game's tile times for the level (<see cref="GameTileCheck.LinesUp"/>), compared once.</summary>
+    private bool TilesLineUp(GameSyncLevel level, MapCacheEntry entry)
     {
-        if (GamePlays(level.Path, entry)) return true;
         if (entry.Timeline is not { } timeline) return false;
-        if (_tilesCompared is { } seen && ReferenceEquals(seen.Level, level) && ReferenceEquals(seen.Timeline, timeline)) return seen.Same;
-        var same = GameTileCheck.LinesUp(level.TimesMs, timeline);
-        _tilesCompared = (level, timeline, same);
+        if (!ReferenceEquals(_tilesLevel, level))
+        {
+            _tilesLevel = level;
+            _tilesSame.Clear();
+        }
+        if (!_tilesSame.TryGetValue(timeline, out var same)) _tilesSame[timeline] = same = GameTileCheck.LinesUp(level.TimesMs, timeline);
         return same;
     }
+
+    /// <summary>
+    /// Whether the game's level is this song: its tile times are the song's own schedule, so they decide; the path alone
+    /// names it only when no song in the list lines up with them (see
+    /// <see cref="SongFor(GameSyncLevel, IEnumerable{MapCacheEntry}, Func{MapCacheEntry, string?})"/>).
+    /// </summary>
+    private bool GamePlays(GameSyncLevel level, MapCacheEntry entry) =>
+        TilesLineUp(level, entry) || (GamePlays(level.Path, entry) && !(GameSongOf(level) is { } game && TilesLineUp(level, game)));
 
     /// <summary>The original's folder and file for an edit, as a path under maps/; nothing for an original.</summary>
     private string? OriginalPathOf(MapCacheEntry entry)
